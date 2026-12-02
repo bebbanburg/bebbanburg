@@ -1,0 +1,12 @@
+data/
+*.db
+*.db-wal
+*.db-shm
+bebbanburg.json
+/bebbanburg
+/bebbanburg.exe
+*.exe
+dist/
+/fpcapture
+records.jsonl
+ca.pem

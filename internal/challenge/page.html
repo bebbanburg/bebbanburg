@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="ab-token" content="{{.Token}}">
+<meta name="ab-diff" content="{{.Difficulty}}">
+<title>Checking your browser</title>
+<style>
+:root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --accent:#2563eb; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --muted:#a8a29e; --accent:#60a5fa; } }
+html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+  font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+main { min-height:100%; display:grid; place-items:center; padding:16px; box-sizing:border-box; }
+.box { max-width:420px; text-align:center; }
+h1 { font-size:1.25rem; font-weight:600; margin:0 0 .5rem; }
+p { color:var(--muted); margin:.25rem 0; }
+.bar { height:4px; background:color-mix(in srgb,var(--muted) 25%,transparent); border-radius:2px; overflow:hidden; margin:1.25rem 0 .75rem; }
+.bar i { display:block; height:100%; width:30%; background:var(--accent); animation:s 1.2s ease-in-out infinite; }
+@keyframes s { 0%{transform:translateX(-100%)} 100%{transform:translateX(340%)} }
+.err .bar { display:none; }
+#msg { white-space:pre-line; }
+</style>
+</head>
+<body>
+<main><div class="box" id="box">
+  <h1>Checking your browser</h1>
+  <p>{{.SiteName}} is making sure you're a person. This takes a second.</p>
+  <div class="bar"><i></i></div>
+  <p id="msg"></p>
+  <noscript><p>Please enable JavaScript to continue.</p></noscript>
+</div></main>
+{{if .Honeypot}}<a href="{{.Honeypot}}" style="display:none" aria-hidden="true" tabindex="-1" rel="nofollow">archive</a>{{end}}
+<script>{{.Probe}}</script>
+<script>{{.Script}}</script>
+</body>
+</html>
