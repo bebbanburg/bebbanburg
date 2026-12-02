@@ -60,7 +60,7 @@ favour **never bothering a real visitor** over blocking everything.
     <td align="center"><h2>5.1 M</h2>database rows in 33 tables</td>
     <td align="center"><h2>217</h2>feed sources</td>
     <td align="center"><h2>185 MB</h2>memory, everything loaded</td>
-    <td align="center"><h2>126</h2>tests, plus 7 fuzzers</td>
+    <td align="center"><h2>131</h2>tests across the repos, plus 7 fuzzers</td>
   </tr>
 </table>
 
@@ -300,7 +300,7 @@ WantedBy=multi-user.target
 ## 🛠️ Development
 
 ```sh
-go test -race ./...                                  # 103 tests, including end-to-end TLS and HTTP/2
+go test -race ./...                                  # 104 tests, including end-to-end TLS and HTTP/2
 go test -fuzz FuzzDecodeForms ./internal/store       # one of 2 fuzz targets here
 ```
 
