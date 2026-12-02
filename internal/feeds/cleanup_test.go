@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -96,5 +98,30 @@ func TestBotPatternsMatchingBrowsersDropped(t *testing.T) {
 	}
 	if got := strings.Join(kept, " "); got != "mixed=(?i)AhrefsBot googlebot=Googlebot broken=(?<!x)" {
 		t.Fatalf("kept %s", got)
+	}
+}
+
+// An auto-discovered URL that turns out not to be a list is switched off, and
+// the run still succeeds: a fresh install's first update must not exit with an error.
+func TestUnreadableDiscoveredFeedDisabledQuietly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte("<html>not a list</html>"))
+	}))
+	defer srv.Close()
+	db := testStore(t, srv.URL)
+	db.Exec("UPDATE settings SET value = 'direct' WHERE key = 'feeds_source'")
+	if _, err := db.Exec(`INSERT INTO feeds (name, kind, format, url, enabled, refresh_hours, origin)
+		VALUES ('cat-page', 'bot_ip', 'auto', ?, 1, 24, 'cat')`, srv.URL+"/page"); err != nil {
+		t.Fatal(err)
+	}
+	r := &Runner{DB: db, Fetch: NewFetcher(), Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if _, err := r.Update(context.Background(), []string{"cat-page"}, true); err != nil {
+		t.Fatalf("update failed: %v", err)
+	}
+	var on int
+	var why string
+	db.QueryRow("SELECT enabled, last_error FROM feeds WHERE name = 'cat-page'").Scan(&on, &why)
+	if on != 0 || why == "" {
+		t.Fatalf("enabled=%d last_error=%q, want disabled with the reason kept", on, why)
 	}
 }

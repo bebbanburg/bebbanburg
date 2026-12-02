@@ -194,9 +194,12 @@ func (r *Runner) one(ctx context.Context, env Env, f Feed, force bool) (int, boo
 	}
 	if res.Count() == 0 {
 		if f.Origin != "seed" && f.Origin != "manual" {
-			// Auto-discovered source that isn't a list we can read.
+			// Auto-discovered source that isn't a list we can read: switched off,
+			// not a failed run (a fresh install's first update must not exit with an error).
+			fail(errors.New("no records parsed; auto-discovered feed disabled"))
 			_, _ = r.DB.ExecContext(ctx, "UPDATE feeds SET enabled = 0 WHERE name = ?", f.Name)
-			return fail(errors.New("no records parsed; auto-discovered feed disabled"))
+			r.Log.Warn("auto-discovered feed disabled: no records parsed", "feed", f.Name)
+			return 0, false, nil
 		}
 		return fail(errors.New("no records parsed; keeping previous data"))
 	}

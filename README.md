@@ -45,22 +45,22 @@ favour **never bothering a real visitor** over blocking everything.
 
 <table>
   <tr>
-    <td align="center" width="25%"><h2>3.45 M</h2>IP ranges from 173 lists</td>
-    <td align="center" width="25%"><h2>1.1 M</h2>country ranges</td>
+    <td align="center" width="25%"><h2>3.32 M</h2>IP ranges from 124 lists</td>
+    <td align="center" width="25%"><h2>690 K</h2>country ranges</td>
     <td align="center" width="25%"><h2>580 K</h2>ASN ranges</td>
-    <td align="center" width="25%"><h2>7,178</h2>known bots</td>
+    <td align="center" width="25%"><h2>4,287</h2>known bots</td>
   </tr>
   <tr>
-    <td align="center"><h2>13,271</h2>known TLS and TCP fingerprints</td>
+    <td align="center"><h2>13,072</h2>known TLS and TCP fingerprints</td>
     <td align="center"><h2>142</h2>scored signals</td>
     <td align="center"><h2>76</h2>in-browser checks</td>
     <td align="center"><h2>778</h2>trap paths</td>
   </tr>
   <tr>
-    <td align="center"><h2>5.1 M</h2>database rows in 33 tables</td>
-    <td align="center"><h2>217</h2>feed sources</td>
-    <td align="center"><h2>185 MB</h2>memory, everything loaded</td>
-    <td align="center"><h2>133</h2>tests across the repos, plus 7 fuzzers</td>
+    <td align="center"><h2>4.6 M</h2>database rows in 34 tables</td>
+    <td align="center"><h2>121</h2>feed sources</td>
+    <td align="center"><h2>170 MB</h2>memory, everything loaded</td>
+    <td align="center"><h2>140</h2>tests across the repos, plus 7 fuzzers</td>
   </tr>
 </table>
 
@@ -171,7 +171,7 @@ which usually means a browser update tripped a check.
 ```sh
 go build -o bebbanburg ./cmd/bebbanburg
 cp bebbanburg.example.json bebbanburg.json         # point it at your upstream or a static folder
-./bebbanburg -config bebbanburg.json feeds update  # first download, about a minute
+./bebbanburg -config bebbanburg.json feeds update  # first download, under two minutes
 ./bebbanburg -config bebbanburg.json
 ```
 
