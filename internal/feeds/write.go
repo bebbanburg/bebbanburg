@@ -1,6 +1,7 @@
 package feeds
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -155,6 +156,30 @@ func writeBots(ctx context.Context, tx *sql.Tx, f Feed, res Result) error {
 	if _, err := tx.ExecContext(ctx, "DELETE FROM bots WHERE feed = ?", f.Name); err != nil {
 		return err
 	}
+	// A verification list another feed already downloads is used under that name, not fetched twice.
+	byURL := map[string]string{}
+	rs, err := tx.QueryContext(ctx, "SELECT name, url FROM feeds WHERE kind IN ('ip','bot_ip') AND origin <> ?", f.Name)
+	if err != nil {
+		return err
+	}
+	for rs.Next() {
+		var n, u string
+		if err := rs.Scan(&n, &u); err != nil {
+			rs.Close()
+			return err
+		}
+		byURL[u] = n
+	}
+	rs.Close()
+	rename := map[string]string{}
+	var own []Feed
+	for _, nf := range res.BotFeeds {
+		if n, ok := byURL[nf.URL]; ok {
+			rename[nf.Name] = n
+		} else {
+			own = append(own, nf)
+		}
+	}
 	ins, err := tx.PrepareContext(ctx, `INSERT INTO bots (feed, ext_id, name, categories, verify_feeds, verify_dns, url)
 		VALUES (?,?,?,?,?,?,?) ON CONFLICT (feed, ext_id) DO NOTHING RETURNING id`)
 	if err != nil {
@@ -168,8 +193,12 @@ func writeBots(ctx context.Context, tx *sql.Tx, f Feed, res Result) error {
 	defer pat.Close()
 	for _, b := range res.Bots {
 		var id int64
+		verify := make([]string, len(b.VerifyFeeds))
+		for i, v := range b.VerifyFeeds {
+			verify[i] = cmp.Or(rename[v], v)
+		}
 		err := ins.QueryRowContext(ctx, f.Name, b.ExtID, b.Name, strings.Join(dedupe(b.Categories), ","),
-			strings.Join(dedupe(b.VerifyFeeds), ","), strings.Join(dedupe(b.VerifyDNS), ","), b.URL).Scan(&id)
+			strings.Join(dedupe(verify), ","), strings.Join(dedupe(b.VerifyDNS), ","), b.URL).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // duplicate ext_id in the source
 		}
@@ -189,7 +218,7 @@ func writeBots(ctx context.Context, tx *sql.Tx, f Feed, res Result) error {
 	}
 
 	keep := map[string]bool{}
-	for _, nf := range res.BotFeeds {
+	for _, nf := range own {
 		keep[nf.Name] = true
 		if _, err := tx.ExecContext(ctx, `INSERT INTO feeds (name, kind, format, url, refresh_hours, origin, note)
 			VALUES (?,?,?,?,?,?,?) ON CONFLICT (name) DO UPDATE SET url = excluded.url WHERE feeds.origin = excluded.origin`,
@@ -197,7 +226,7 @@ func writeBots(ctx context.Context, tx *sql.Tx, f Feed, res Result) error {
 			return err
 		}
 	}
-	rs, err := tx.QueryContext(ctx, "SELECT name FROM feeds WHERE origin = ?", f.Name)
+	rs, err = tx.QueryContext(ctx, "SELECT name FROM feeds WHERE origin = ?", f.Name)
 	if err != nil {
 		return err
 	}

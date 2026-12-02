@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/netip"
+	"slices"
 
 	"github.com/bebbanburg/bebbanburg/internal/ipset"
 )
@@ -15,46 +16,60 @@ type Hit struct {
 }
 
 type list struct {
-	name, kind, category string
-	score                int
-	set                  *ipset.Set
+	name, category string
+	score, n       int
 }
 
+// Index answers which lists hold an address with one search over all of them
+// merged; bot verification lists stay separate, they are only asked by name.
 type Index struct {
 	lists  []list
-	byName map[string]*ipset.Set
+	merged *ipset.Tagged
+	byName map[string]int
+	verify map[string]*ipset.Set
 	total  int
 }
 
 func Load(ctx context.Context, db *sql.DB) (*Index, error) {
-	rs, err := db.QueryContext(ctx, "SELECT name, kind, category, score FROM feeds WHERE kind IN ('ip','bot_ip') AND enabled = 1")
+	rs, err := db.QueryContext(ctx, "SELECT name, kind, category, score FROM feeds WHERE kind IN ('ip','bot_ip') AND enabled = 1 ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
-	var lists []list
+	type row struct {
+		list
+		kind string
+	}
+	var rows []row
 	for rs.Next() {
-		var l list
-		if err := rs.Scan(&l.name, &l.kind, &l.category, &l.score); err != nil {
+		var r row
+		if err := rs.Scan(&r.name, &r.kind, &r.category, &r.score); err != nil {
 			rs.Close()
 			return nil, err
 		}
-		lists = append(lists, l)
+		rows = append(rows, r)
 	}
 	rs.Close()
-	idx := &Index{byName: map[string]*ipset.Set{}}
-	for _, l := range lists {
-		set, err := loadSet(ctx, db, l.name)
+	idx := &Index{byName: map[string]int{}, verify: map[string]*ipset.Set{}}
+	var sets []*ipset.Set
+	for _, r := range rows {
+		set, err := loadSet(ctx, db, r.name)
 		if err != nil {
 			return nil, err
 		}
 		if set.Len() == 0 {
 			continue
 		}
-		l.set = set
-		idx.lists = append(idx.lists, l)
-		idx.byName[l.name] = set
 		idx.total += set.Len()
+		if r.kind == "bot_ip" {
+			idx.verify[r.name] = set
+			continue
+		}
+		r.n = set.Len()
+		idx.byName[r.name] = len(idx.lists)
+		idx.lists = append(idx.lists, r.list)
+		sets = append(sets, set)
 	}
+	idx.merged = ipset.NewTagged(sets)
 	return idx, nil
 }
 
@@ -83,21 +98,31 @@ func (x *Index) Lookup(a netip.Addr) []Hit {
 	if x == nil || !a.IsValid() {
 		return nil
 	}
-	u := ipset.FromAddr(a)
-	var out []Hit
-	for _, l := range x.lists {
-		if l.kind == "ip" && l.set.ContainsU(u) {
-			out = append(out, Hit{l.name, l.category, l.score})
-		}
+	tags := x.merged.Lookup(ipset.FromAddr(a))
+	if len(tags) == 0 {
+		return nil
+	}
+	out := make([]Hit, 0, len(tags))
+	for _, i := range tags {
+		l := x.lists[i]
+		out = append(out, Hit{l.name, l.category, l.score})
 	}
 	return out
 }
 
 func (x *Index) InFeed(name string, a netip.Addr) bool {
-	if x == nil {
+	if x == nil || !a.IsValid() {
 		return false
 	}
-	return x.byName[name].Contains(a)
+	if s, ok := x.verify[name]; ok {
+		return s.Contains(a)
+	}
+	i, ok := x.byName[name]
+	if !ok {
+		return false
+	}
+	_, found := slices.BinarySearch(x.merged.Lookup(ipset.FromAddr(a)), uint16(i))
+	return found
 }
 
 func (x *Index) Sizes() map[string]int {
@@ -106,7 +131,10 @@ func (x *Index) Sizes() map[string]int {
 		return out
 	}
 	for _, l := range x.lists {
-		out[l.name] = l.set.Len()
+		out[l.name] = l.n
+	}
+	for n, s := range x.verify {
+		out[n] = s.Len()
 	}
 	return out
 }

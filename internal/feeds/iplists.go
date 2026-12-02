@@ -1,10 +1,12 @@
 package feeds
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"encoding/csv"
 	"errors"
+	"fmt"
 	"io"
 	"net/netip"
 	"strconv"
@@ -37,6 +39,37 @@ func parseAuto(_ Env, _ Feed, body []byte) (Result, error) {
 	return Result{Ranges: out}, sc.Err()
 }
 
+// A repository of JSON files read as one feed from its tarball; f.Param is the
+// directory whose .json files hold the addresses.
+func parseJSONTar(_ Env, f Feed, body []byte) (Result, error) {
+	var res Result
+	files := 0
+	tr := tar.NewReader(bytes.NewReader(body))
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return res, err
+		}
+		_, rel, _ := strings.Cut(h.Name, "/") // GitHub prefixes every path with "<repo>-<branch>/"
+		if h.Typeflag != tar.TypeReg || h.Size > 64<<20 || !strings.HasPrefix(rel, f.Param) || !strings.HasSuffix(rel, ".json") {
+			continue
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			return res, err
+		}
+		files++
+		res.Ranges = append(res.Ranges, jsonCIDRs(b)...)
+	}
+	if files == 0 {
+		return res, fmt.Errorf("no .json files under %q", f.Param)
+	}
+	return res, nil
+}
+
 func jsonCIDRs(b []byte) []ipset.Range {
 	var out []ipset.Range
 	var walk func(v any)
@@ -62,29 +95,6 @@ func jsonCIDRs(b []byte) []ipset.Range {
 		walk(v)
 	}
 	return out
-}
-
-func parseIPsum(_ Env, f Feed, body []byte) (Result, error) {
-	min, _ := strconv.Atoi(f.Param)
-	var out []ipset.Range
-	sc := bufio.NewScanner(bytes.NewReader(body))
-	for sc.Scan() {
-		ln := sc.Text()
-		if strings.HasPrefix(ln, "#") {
-			continue
-		}
-		fs := strings.Fields(ln)
-		if len(fs) < 2 {
-			continue
-		}
-		if n, _ := strconv.Atoi(fs[1]); n < min {
-			continue
-		}
-		if r, ok := ipset.Parse(fs[0]); ok {
-			out = append(out, r)
-		}
-	}
-	return Result{Ranges: out}, sc.Err()
 }
 
 func parseIP2ASN(_ Env, _ Feed, body []byte) (Result, error) {

@@ -25,11 +25,12 @@ type Runner struct {
 	Export func(f Feed, res Result, fetched time.Time) error
 	Carry  *Bundle
 
-	mu     sync.Mutex
-	remote *Bundle
-	opened bool
-	forced bool
-	only   []string
+	mu       sync.Mutex
+	remote   *Bundle
+	opened   bool
+	forced   bool
+	only     []string
+	canaries []string
 }
 
 type Status struct {
@@ -113,7 +114,7 @@ func (r *Runner) setting(ctx context.Context, key string) string {
 func (r *Runner) Update(ctx context.Context, names []string, force bool) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.remote, r.opened, r.forced, r.only = nil, false, force, names
+	r.remote, r.opened, r.forced, r.only, r.canaries = nil, false, force, names, nil
 	env := Env{Ctx: ctx, Fetch: r.Fetch}
 	for _, s := range strings.Split(r.setting(ctx, "bot_verify_exclude"), ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -188,6 +189,9 @@ func (r *Runner) one(ctx context.Context, env Env, f Feed, force bool) (int, boo
 		return 0, false, err
 	}
 	res := got.res
+	if f.Kind == "bots" {
+		res = r.dropBrowserMatches(ctx, f, res)
+	}
 	if res.Count() == 0 {
 		if f.Origin != "seed" && f.Origin != "manual" {
 			// Auto-discovered source that isn't a list we can read.

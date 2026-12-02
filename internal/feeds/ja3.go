@@ -1,8 +1,6 @@
 package feeds
 
 import (
-	"bytes"
-	"encoding/csv"
 	"regexp"
 	"strings"
 )
@@ -35,29 +33,4 @@ func classifyJA3(desc string) (kind, family string) {
 		return "unknown", ""
 	}
 	return "tool", ""
-}
-
-// salesforce/ja3 lists start with a quoted multi-line copyright record.
-func parseHashDescCSV(_ Env, _ Feed, body []byte) (Result, error) {
-	r := csv.NewReader(bytes.NewReader(body))
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	rows, err := r.ReadAll()
-	if err != nil {
-		return Result{}, err
-	}
-	var res Result
-	for _, rec := range rows {
-		if len(rec) < 2 {
-			continue
-		}
-		h := strings.ToLower(strings.TrimSpace(rec[0]))
-		if !md5Hex.MatchString(h) {
-			continue
-		}
-		desc := strings.TrimSpace(strings.Join(rec[1:], ","))
-		kind, fam := classifyJA3(desc)
-		res.Fingerprints = append(res.Fingerprints, Fingerprint{JA3: h, Client: desc, Family: fam, Kind: kind})
-	}
-	return res, nil
 }

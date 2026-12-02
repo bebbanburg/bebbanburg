@@ -337,26 +337,6 @@ func parseSSLBLJA3(_ Env, _ Feed, body []byte) (Result, error) {
 	return res, sc.Err()
 }
 
-func parseTrisulJA3(_ Env, _ Feed, body []byte) (Result, error) {
-	var res Result
-	for _, x := range jsonValues(body) {
-		m, ok := x.(map[string]any)
-		if !ok {
-			continue
-		}
-		var v struct{ Desc, Hash string }
-		v.Desc, _ = m["desc"].(string)
-		v.Hash, _ = m["ja3_hash"].(string)
-		h := strings.ToLower(strings.TrimSpace(v.Hash))
-		if !md5Hex.MatchString(h) || v.Desc == "" {
-			continue
-		}
-		kind, fam := classifyJA3(v.Desc)
-		res.Fingerprints = append(res.Fingerprints, Fingerprint{JA3: h, Client: v.Desc, Family: fam, Kind: kind})
-	}
-	return res, nil
-}
-
 // Streams are read line by line so comment or broken lines are skipped
 // instead of truncating everything after them.
 func jsonValues(b []byte) []any {

@@ -20,7 +20,7 @@ type GeoRange struct {
 
 type TZCountry struct{ TZ, CC string }
 
-// ipverse geo-ip-blocks (country/<cc>/<cc>.json) or ipdeny (<cc>.zone CIDR lines).
+// ipverse geo-ip-blocks: country/<cc>/<cc>.json.
 func parseGeoTar(_ Env, f Feed, body []byte) (Result, error) {
 	var res Result
 	tr := tar.NewReader(bytes.NewReader(body))
@@ -51,17 +51,6 @@ func parseGeoTar(_ Env, f Feed, body []byte) (Result, error) {
 			cc := strings.ToUpper(c.CountryCode)
 			for _, p := range append(c.Prefixes.IPv4, c.Prefixes.IPv6...) {
 				if r, ok := ipset.Parse(p); ok {
-					res.Geo = append(res.Geo, GeoRange{r, cc})
-				}
-			}
-		case f.Param == "ipdeny" && strings.HasSuffix(base, ".zone"):
-			cc := strings.ToUpper(strings.TrimSuffix(base, ".zone"))
-			if len(cc) != 2 {
-				continue
-			}
-			sc := bufio.NewScanner(tr)
-			for sc.Scan() {
-				if r, ok := ipset.Parse(sc.Text()); ok {
 					res.Geo = append(res.Geo, GeoRange{r, cc})
 				}
 			}

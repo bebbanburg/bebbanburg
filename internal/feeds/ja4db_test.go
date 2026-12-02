@@ -54,30 +54,6 @@ func TestParseJA4DB(t *testing.T) {
 	}
 }
 
-func TestTrisulSkipsCommentLines(t *testing.T) {
-	body := []byte(`{"desc":"Adium 1.5.10 (a)","ja3_hash":"93948924e733e9df15a3bb44404cd909"}
-# -- from https://raw.githubusercontent.com/salesforce/ja3/master/lists/osx-nix-ja3.csv --
-# Copyright (c) 2017 salesforce.com inc.
-{"desc":"Firefox 60","ja3_hash":"b20b44b18b853ef29ab773e921b03422"}
-{broken
-{"desc":"Sliver beacon","ja3_hash":"0123456789abcdef0123456789abcdef"}
-`)
-	res, err := parseTrisulJA3(Env{}, Feed{}, body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Fingerprints) != 3 {
-		t.Fatalf("want 3 records past the comment lines, got %d", len(res.Fingerprints))
-	}
-	kinds := map[string]string{}
-	for _, f := range res.Fingerprints {
-		kinds[f.Client] = f.Kind
-	}
-	if kinds["Firefox 60"] != "browser" || kinds["Sliver beacon"] != "malware" || kinds["Adium 1.5.10 (a)"] != "tool" {
-		t.Fatalf("kinds: %v", kinds)
-	}
-}
-
 func TestClassifyJA3(t *testing.T) {
 	cases := map[string][2]string{
 		"Malware: Unknown traffic associated with Dridex":       {"malware", ""},
@@ -100,19 +76,6 @@ func TestClassifyJA3(t *testing.T) {
 		if k != want[0] || f != want[1] {
 			t.Errorf("%q -> %s/%s, want %s/%s", desc, k, f, want[0], want[1])
 		}
-	}
-}
-
-func TestSalesforceCSV(t *testing.T) {
-	body := []byte("\"Copyright (c) 2017 salesforce.com inc.\nAll rights reserved.\",\n" +
-		"61d50e7771aee7f2f4b89a7200b4d45e,\"AcroCEF\"\n" +
-		"0a0b0c0d0e0f00112233445566778899,\"curl SNI\"\n")
-	res, err := parseHashDescCSV(Env{}, Feed{}, body)
-	if err != nil || len(res.Fingerprints) != 2 {
-		t.Fatalf("got %d, %v", len(res.Fingerprints), err)
-	}
-	if res.Fingerprints[1].Client != "curl SNI" || res.Fingerprints[1].Kind != "tool" {
-		t.Fatalf("%+v", res.Fingerprints[1])
 	}
 }
 

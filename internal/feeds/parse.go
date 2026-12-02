@@ -75,7 +75,7 @@ type parser func(env Env, f Feed, body []byte) (Result, error)
 
 var parsers = map[string]parser{
 	"auto":           parseAuto,
-	"ipsum":          parseIPsum,
+	"json-tar":       parseJSONTar,
 	"ip2asn":         parseIP2ASN,
 	"asn-csv":        parseASNCSV,
 	"asn-json":       parseASNJSON,
@@ -99,8 +99,6 @@ var parsers = map[string]parser{
 	"curl-impersonate": parseCurlImpersonate,
 	"pqcrypta":         parsePQCrypta,
 	"sslbl-ja3":        parseSSLBLJA3,
-	"trisul-ja3":       parseTrisulJA3,
-	"salesforce-ja3":   parseHashDescCSV,
 	"ja3er-uas":        parseJA3erUAs,
 	"ja4db":            parseJA4DB,
 	"peet-tar":         parsePeetTar,
@@ -108,7 +106,6 @@ var parsers = map[string]parser{
 
 	"p0f":        parseP0f,
 	"satori-tcp": parseSatoriTCP,
-	"satori-ua":  parseSatoriUA,
 }
 
 func Parse(env Env, f Feed, body []byte) (Result, error) {
