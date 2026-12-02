@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type Runner struct {
 	mu     sync.Mutex
 	remote *Bundle
 	opened bool
+	forced bool
+	only   []string
 }
 
 type Status struct {
@@ -110,7 +113,7 @@ func (r *Runner) setting(ctx context.Context, key string) string {
 func (r *Runner) Update(ctx context.Context, names []string, force bool) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.remote, r.opened = nil, false
+	r.remote, r.opened, r.forced, r.only = nil, false, force, names
 	env := Env{Ctx: ctx, Fetch: r.Fetch}
 	for _, s := range strings.Split(r.setting(ctx, "bot_verify_exclude"), ",") {
 		if s = strings.TrimSpace(s); s != "" {
@@ -213,6 +216,9 @@ func (r *Runner) one(ctx context.Context, env Env, f Feed, force bool) (int, boo
 	return n, true, nil
 }
 
+// A source down this long is dropped from the bundle rather than republished stale.
+const carryMaxAge = 7 * 24 * time.Hour
+
 type records struct {
 	res           Result
 	etag, lastMod string
@@ -239,7 +245,8 @@ func (r *Runner) records(ctx context.Context, env Env, f Feed, force bool) (reco
 		}
 	}
 	got, err := r.direct(ctx, env, f, force)
-	if hasCarry && (err != nil || got.res.Count() == 0 && !got.notModified || carry.Records >= 1000 && got.res.Count() < carry.Records/10) {
+	if hasCarry && time.Since(carry.Fetched) < carryMaxAge &&
+		(err != nil || got.res.Count() == 0 && !got.notModified || carry.Records >= 1000 && got.res.Count() < carry.Records/10) {
 		r.Log.Warn("source failed or shrank; keeping the previous bundle's copy", "feed", f.Name, "err", err, "records", got.res.Count(), "previous", carry.Records)
 		return r.fromBundle(ctx, r.Carry, carry, "")
 	}
@@ -283,6 +290,27 @@ func (r *Runner) bundle(ctx context.Context) *Bundle {
 		r.Log.Warn("feed bundle is stale; fetching sources directly", "source", src, "built", b.Built)
 		return nil
 	}
+	var need []BundleFeed
+	have := map[string]string{}
+	if rs, err := r.DB.QueryContext(ctx, "SELECT name, etag FROM feeds WHERE enabled = 1"); err == nil {
+		for rs.Next() {
+			var n, e string
+			if rs.Scan(&n, &e) == nil {
+				have[n] = e
+			}
+		}
+		rs.Close()
+	}
+	for n, e := range b.Feeds {
+		// Feeds a bot catalogue has yet to create are fetched too: a fresh install has none of them.
+		if len(r.only) > 0 && !slices.Contains(r.only, n) {
+			continue
+		}
+		if etag, ok := have[n]; r.forced || !ok || etag != "intel:"+e.SHA256 {
+			need = append(need, e)
+		}
+	}
+	b.Prefetch(ctx, need)
 	r.remote = b
 	return b
 }

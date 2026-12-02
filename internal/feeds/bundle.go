@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,6 +57,9 @@ type BundleFeed struct {
 type Bundle struct {
 	Manifest
 	fetch *Fetcher
+
+	mu    sync.Mutex
+	files map[string][]byte // prefetched, still gzipped
 }
 
 func ParseBundleKey(s string) (ed25519.PublicKey, error) {
@@ -102,8 +106,54 @@ func OpenBundle(ctx context.Context, fetch *Fetcher, src string, key ed25519.Pub
 	return b, nil
 }
 
+// Prefetch downloads files in parallel: one by one, each through GitHub's
+// redirect, a first install spends most of its time waiting.
+func (b *Bundle) Prefetch(ctx context.Context, es []BundleFeed) {
+	if !strings.HasPrefix(b.Base, "http") {
+		return
+	}
+	b.mu.Lock()
+	if b.files == nil {
+		b.files = map[string][]byte{}
+	}
+	b.mu.Unlock()
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for file := range work {
+				got, err := b.fetch.get(ctx, b.url(file), "", "", "", "", false)
+				if err == nil {
+					b.mu.Lock()
+					b.files[file] = got.Body
+					b.mu.Unlock()
+				}
+			}
+		}()
+	}
+	for _, e := range es {
+		work <- e.File
+	}
+	close(work)
+	wg.Wait()
+}
+
+func (b *Bundle) url(file string) string { return strings.TrimSuffix(b.Base, "/") + "/" + file }
+
 func (b *Bundle) Result(ctx context.Context, e BundleFeed) (Result, error) {
-	body, err := readLoc(ctx, b.fetch, strings.TrimSuffix(b.Base, "/")+"/"+e.File, true)
+	b.mu.Lock()
+	gz, ok := b.files[e.File]
+	delete(b.files, e.File)
+	b.mu.Unlock()
+	var body []byte
+	var err error
+	if ok {
+		body, err = gunzip(gz)
+	} else {
+		body, err = readLoc(ctx, b.fetch, b.url(e.File), true)
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -123,8 +173,15 @@ func readLoc(ctx context.Context, fetch *Fetcher, loc string, gz bool) ([]byte, 
 		return got.Body, err
 	}
 	b, err := os.ReadFile(filepath.FromSlash(loc))
-	if err != nil || !gz || len(b) < 2 || b[0] != 0x1f || b[1] != 0x8b {
+	if err != nil || !gz {
 		return b, err
+	}
+	return gunzip(b)
+}
+
+func gunzip(b []byte) ([]byte, error) {
+	if len(b) < 2 || b[0] != 0x1f || b[1] != 0x8b {
+		return b, nil
 	}
 	zr, err := gzip.NewReader(bytes.NewReader(b))
 	if err != nil {

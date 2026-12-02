@@ -40,6 +40,10 @@ func (f *Fetcher) Get(ctx context.Context, url, etag, lastMod string) (Fetched, 
 }
 
 func (f *Fetcher) GetWithHeader(ctx context.Context, url, etag, lastMod, hk, hv string) (Fetched, error) {
+	return f.get(ctx, url, etag, lastMod, hk, hv, true)
+}
+
+func (f *Fetcher) get(ctx context.Context, url, etag, lastMod, hk, hv string, gunzip bool) (Fetched, error) {
 	if name, ok := strings.CutPrefix(url, "embed://"); ok {
 		b, err := seeds.FS.ReadFile(name)
 		if err != nil {
@@ -102,7 +106,7 @@ func (f *Fetcher) GetWithHeader(ctx context.Context, url, etag, lastMod, hk, hv 
 	if int64(len(b)) > f.MaxBytes {
 		return out, fmt.Errorf("body larger than %d bytes", f.MaxBytes)
 	}
-	if len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b {
+	if gunzip && len(b) > 2 && b[0] == 0x1f && b[1] == 0x8b {
 		zr, err := gzip.NewReader(bytes.NewReader(b))
 		if err != nil {
 			return out, err
