@@ -42,7 +42,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.forward(w, r, rules, f, d)
 	case Challenge:
 		e.probed(r, f, rules.Settings)
-		e.serveChallenge(w, r, rules, f, d.Score)
+		e.serveChallenge(w, r, rules, f, d.Score, ref)
 	case RateLimit:
 		e.probed(r, f, rules.Settings)
 		w.Header().Set("Retry-After", "10")

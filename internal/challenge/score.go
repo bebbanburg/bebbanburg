@@ -9,18 +9,40 @@ import (
 	_ "time/tzdata" // zone rules inside the binary (no system zoneinfo needed)
 )
 
+// Codes in one family report one underlying fact (a privacy extension noising
+// reads, a VM's software GPU), so only the family's heaviest code counts.
+var family = map[string]string{
+	"js-canvas-noise": "noise", "js-text-metrics": "noise", "js-tampered": "noise", "js-gl-readback-mismatch": "noise",
+	"js-software-gl": "softgpu", "js-vm-gl": "softgpu", "js-webgpu-fallback": "softgpu",
+}
+
 func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 	score := 0
 	var why []string
+	top := map[string]int{}
 	hit := func(cond bool, code string) {
 		if !cond {
 			return
 		}
-		if n := w(code); n > 0 {
-			score += n
-			why = append(why, code)
+		n := w(code)
+		if n < 0 {
+			why = append(why, "shadow:"+code)
+			return
 		}
+		if n == 0 {
+			return
+		}
+		why = append(why, code)
+		if f := family[code]; f != "" {
+			if n <= top[f] {
+				return
+			}
+			n, top[f] = n-top[f], n
+		}
+		score += n
 	}
+	touch := s.MaxTouch > 0
+	deskMode := androidDesktopMode(u, s)
 
 	hit(s.Webdriver, "js-webdriver")
 	hit(s.UA != headerUA, "js-ua-mismatch")
@@ -36,13 +58,18 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 
 	// The worker is a separate realm: page-only patches don't reach it.
 	if wk := s.Worker; wk != nil {
-		hit(wk.Platform != "" && s.NavPlat != "" && wk.Platform != s.NavPlat, "js-worker-platform-mismatch")
+		// iPadOS requests desktop sites: the page says MacIntel, the worker the real device.
+		iosDesktop := s.NavPlat == "MacIntel" && s.MaxTouch > 1 && iosPlatform.MatchString(wk.Platform)
+		hit(wk.Platform != "" && s.NavPlat != "" && wk.Platform != s.NavPlat && !iosDesktop, "js-worker-platform-mismatch")
 		hit(wk.DevMem > 0 && s.DevMem > 0 && wk.DevMem != s.DevMem, "js-worker-devmem-mismatch")
-		hit(s.GLX && wk.GL != "" && s.GLRenderer != "" && wk.GL != s.GLRenderer, "js-worker-gl-mismatch")
+		hit(s.GLX && !s.Brave && wk.GL != "" && s.GLRenderer != "" && wk.GL != s.GLRenderer, "js-worker-gl-mismatch")
 		hit(wk.TZ != "" && s.TZ != "" && wk.TZ != s.TZ, "js-tz-realm-mismatch")
 		// Same scene, same GPU: different pixels mean page-level readback
 		// spoofing.
 		hit(noiseJudged && wk.GLHash != "" && s.GLHash != "" && wk.GLHash != s.GLHash, "js-gl-readback-mismatch")
+		// Per token, so no recording of either thread fits; noise extensions
+		// already show as js-canvas-noise.
+		hit(!s.Brave && !s.CanvasDiff && wk.Seeded != "" && s.Seeded != "" && wk.Seeded != s.Seeded, "js-render-thread-mismatch")
 	}
 	hit(s.Iframe != nil && s.Iframe.TZ != "" && s.TZ != "" && s.Iframe.TZ != s.TZ, "js-tz-realm-mismatch")
 	hit(tzOffsetsWrong(s.TZ, s.TZOffsets, time.Now()), "js-tz-offset-mismatch")
@@ -61,7 +88,9 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 	hit(s.H264 != nil && *s.H264 == "" && hasBrand(s.Brands, "Google Chrome"), "js-chrome-no-h264")
 	hit(len(s.Tampered) > 0, "js-tampered")
 	if pl := s.Plugins2; pl != nil && len(pl.Names) > 0 && !s.Brave {
-		hit(!pl.Real || hasAny(pl.Names, "Native Client", "Chrome PDF Plugin"), "js-plugins-fake")
+		// Chrome 94 replaced its plugin list with the fixed PDF set.
+		oldList := u.Family == "chromium" && u.EngineMajor >= 94 && hasAny(pl.Names, "Native Client", "Chrome PDF Plugin")
+		hit(!pl.Real || oldList, "js-plugins-fake")
 	}
 	hit(s.TimerStep > 0 && s.TimerStep < 0.005, "js-timer-fine")
 	hit(s.Process, "js-electron")
@@ -70,7 +99,7 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 	hit(s.Locale != "" && len(s.Langs) > 0 && !PrivacyMode(s, u) && !langListed(s.Locale, s.Langs), "js-locale-mismatch")
 	if pa := s.PlatAPIs; pa != nil && u.Family == "chromium" {
 		hit(u.OS == "Android" && pa.Desktop, "js-android-desktop-apis")
-		hit(u.OS != "Android" && u.OS != "" && pa.Android, "js-desktop-android-apis")
+		hit(u.OS != "Android" && u.OS != "" && pa.Android && !deskMode, "js-desktop-android-apis")
 	}
 	hit(vmRenderer.MatchString(s.GLRenderer), "js-vm-gl")
 	hit(s.GLX && malformedRenderer(s.GLRenderer), "js-gl-renderer-malformed")
@@ -86,11 +115,11 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 		hit(s.OSCPU != "" && oscpuMismatch(u.OS, s.OSCPU), "js-oscpu-mismatch")
 	}
 	hit(s.Worker == nil, "js-no-worker")
-	if s.Worker != nil {
-		hit(s.Worker.UA != s.UA, "js-worker-ua-mismatch")
-		hit(s.Worker.Webdriver, "js-worker-webdriver")
-		hit(s.Worker.HWC != s.HWC, "js-worker-hwc-mismatch")
-		hit(strings.Join(s.Worker.Langs, ",") != strings.Join(s.Langs, ","), "js-worker-langs-mismatch")
+	if wk := s.Worker; wk != nil {
+		hit(wk.UA != s.UA && !geckoDesktopMode(s.UA, wk.UA), "js-worker-ua-mismatch")
+		hit(wk.Webdriver, "js-worker-webdriver")
+		hit(wk.HWC != s.HWC && !s.Brave && !coresNoised(s, wk.HWC), "js-worker-hwc-mismatch")
+		hit(!s.Brave && strings.Join(wk.Langs, ",") != strings.Join(s.Langs, ","), "js-worker-langs-mismatch")
 	}
 	hit(len(s.Langs) == 0, "js-no-languages")
 	// Background tabs report a 0x0 outer window: only judge visible pages.
@@ -108,13 +137,26 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 	hit(s.TZ == "", "js-no-timezone")
 	hit(!PrivacyMode(s, u) && (s.TZ == "UTC" || s.TZ == "Etc/UTC" || s.TZ == "Etc/GMT"), "js-tz-utc") // servers use UTC; people rarely do
 
+	codes, detail := extraCodes(s, u, time.Now())
+	for _, c := range codes {
+		hit(true, c)
+		if w(c) != 0 {
+			why = append(why, detail[c]...)
+		}
+	}
+
 	switch u.Family {
 	case "chromium":
-		hit(!s.HasUAData, "js-no-uadata")
-		hit(s.HasUAData && !brandsHave(s.Brands, u.EngineMajor), "js-brand-version")
+		hit(!s.HasUAData && u.EngineMajor >= 90, "js-no-uadata")
+		// A custom --user-agent or a privacy build blanks the brands; real
+		// browsers do that, so it is weaker than wrong brands.
+		blank := s.HasUAData && len(s.Brands) == 0
+		hit(blank && !u.Mobile, "js-brands-blank")
+		hit(s.HasUAData && !blank && !brandsHave(s.Brands, u.EngineMajor), "js-brand-version")
 		hit(s.HasUAData && s.Mobile != u.Mobile, "js-uadata-mobile")
-		hit(!u.Mobile && !s.ChromeObj, "js-no-window-chrome")
-		hit(!u.Mobile && s.Plugins == 0, "js-no-plugins")
+		hit(!u.Mobile && !s.ChromeObj && !touch && !strings.Contains(s.UA, "QtWebEngine"), "js-no-window-chrome")
+		// No plugins when inline PDF viewing is off (a setting and a common policy).
+		hit(!u.Mobile && s.Plugins == 0 && !deskMode && (s.PDF == nil || *s.PDF), "js-no-plugins")
 		hit(s.EvalLen != 33, "js-eval-len")
 		// Chromium 110+ has all three; engines imitating Chrome often don't.
 		hit(u.EngineMajor >= 110 && !s.Features, "js-features-missing")
@@ -132,6 +174,50 @@ func Score(s Signals, headerUA string, u UAView, w Weights) (int, []string) {
 		}
 	}
 	return score, why
+}
+
+var (
+	iosPlatform  = regexp.MustCompile(`^(iPad|iPhone|iPod)`)
+	armPlatform  = regexp.MustCompile(`^Linux (armv|aarch64)`)
+	vivoModel    = regexp.MustCompile(`\bAndroid [\d.]+; V\d{4}[A-Z]{0,2}\b`)
+	geckoDesktop = regexp.MustCompile(`^Mozilla/5\.0 \(X11; Linux x86_64; rv:(\d+)\.0\) Gecko/20100101 Firefox/(\d+)\.0$`)
+	geckoAndroid = regexp.MustCompile(`^Mozilla/5\.0 \(Android [\d.]+; (?:Mobile|Tablet|TV); rv:(\d+)\.0\) Gecko/(\d+)\.0 Firefox/(\d+)\.0$`)
+)
+
+// "Desktop site" on an Android phone or tablet: a Linux desktop UA on a
+// touch device with an ARM CPU.
+func androidDesktopMode(u UAView, s Signals) bool {
+	return u.OS == "Linux" && s.MaxTouch > 0 && (s.Arch == "arm" || armPlatform.MatchString(s.NavPlat))
+}
+
+// Firefox for Android in desktop mode rewrites the page's UA but not the worker's.
+func geckoDesktopMode(page, worker string) bool {
+	d, a := geckoDesktop.FindStringSubmatch(page), geckoAndroid.FindStringSubmatch(worker)
+	if d == nil || a == nil {
+		return false
+	}
+	for _, v := range append(d[1:], a[1:]...) {
+		if v != d[1] {
+			return false
+		}
+	}
+	return true
+}
+
+// Core counts real browsers report differently in the page and a worker:
+// Chromium builds that noise the page's count (rounded down to even, or 2 or
+// 4 less), Vivo phones (page 2 or fewer), DuckDuckGo (page 4 or 8).
+func coresNoised(s Signals, worker int) bool {
+	if strings.Contains(s.UA, "Chrome/") {
+		n := min(16, max(2, worker)) &^ 1
+		if s.HWC == n || (n > 2 && s.HWC == n-2) || (n > 4 && s.HWC == n-4) {
+			return true
+		}
+	}
+	if vivoModel.MatchString(s.UA) && s.HWC <= 2 && worker > s.HWC {
+		return true
+	}
+	return s.DDG && (s.HWC == 4 || s.HWC == 8)
 }
 
 func brandsHave(bs []Brand, major int) bool {

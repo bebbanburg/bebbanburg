@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/iprep"
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
 	"github.com/bebbanburg/bebbanburg/internal/store"
+	"github.com/bebbanburg/bebbanburg/internal/webbotauth"
 	"github.com/bebbanburg/fingerprint/tcp"
 	"github.com/bebbanburg/ua"
 )
@@ -39,7 +41,11 @@ type evaluation struct {
 
 func (e *Engine) decide(ctx context.Context, r *http.Request, rules *store.Rules, f *facts) Decision {
 	v := &evaluation{e: e, r: r, rules: rules, s: rules.Settings, f: f, data: e.Data()}
-	if v.gate() || v.identify(ctx) {
+	if v.gate() {
+		return v.d
+	}
+	v.signedAgent(ctx)
+	if v.identify(ctx) {
 		return v.d
 	}
 	v.passive()
@@ -50,6 +56,10 @@ func (e *Engine) decide(ctx context.Context, r *http.Request, rules *store.Rules
 }
 
 func (v *evaluation) add(code string) {
+	if v.rules.Shadow[code] {
+		v.d.Reasons = append(v.d.Reasons, "shadow:"+code)
+		return
+	}
 	if w := v.rules.W(code); w > 0 {
 		v.d.Score += w
 		v.d.Reasons = append(v.d.Reasons, code)
@@ -65,6 +75,32 @@ func (v *evaluation) end(action, why string) bool {
 		v.d.Reasons = append(v.d.Reasons, why)
 	}
 	return true
+}
+
+// signedAgent checks a Web Bot Auth signature. Flag only: a verified one
+// names who runs the client, a broken one is a forgery.
+func (v *evaluation) signedAgent(ctx context.Context) {
+	if !v.s.WebBotAuth || v.r.Header.Get("Signature-Input") == "" {
+		return
+	}
+	r := v.r
+	if v.f.tls != nil && r.TLS == nil {
+		// TLS ends in the fingerprint listener, so the request can't say it
+		// came over https; the signature base needs to.
+		r = r.WithContext(ctx)
+		r.TLS = &tls.ConnectionState{}
+	}
+	res := v.e.wba.Verify(ctx, r)
+	switch {
+	case !res.Present:
+	case res.Err == "":
+		v.d.Reasons = append(v.d.Reasons, "wba:"+res.Agent)
+	case webbotauth.Forged(res.Err):
+		v.add("wba-invalid")
+		v.d.Reasons = append(v.d.Reasons, "wba-fail:"+res.Err)
+	default:
+		v.d.Reasons = append(v.d.Reasons, "wba-unchecked:"+res.Err)
+	}
 }
 
 func (v *evaluation) gate() bool {
@@ -118,7 +154,7 @@ func (v *evaluation) gate() bool {
 	}
 	rlKey := clientKey(f.ip)
 	if c, err := r.Cookie(challenge.CookieName); err == nil {
-		if ok, refresh, id := e.Iss.CheckClearance(c.Value, e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.ip); ok {
+		if ok, refresh, id := e.Iss.CheckClearance(c.Value, e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip); ok {
 			if e.sess.revoked(id, time.Now()) {
 				v.d.Reasons = append(v.d.Reasons, "clearance-revoked")
 			} else {
@@ -509,6 +545,11 @@ func (v *evaluation) tcp() {
 	}
 	if uaOS := tcp.OSFamily(v.f.ua.OS); f.tcp.OS != "" && f.tcp.OS != "other" && uaOS != "" && uaOS != "other" && f.tcp.OS != uaOS {
 		v.add("tcp-os-mismatch")
+		// Safari uses Apple's own stack. Other stacks in front of an Apple UA
+		// are proxies, except iCloud Private Relay and carrier middleboxes.
+		if uaOS == "apple" && !f.asn.Mobile && (data == nil || !data.IP.InFeed("icloud-private-relay", f.ip)) {
+			v.add("tcp-apple-mismatch")
+		}
 	}
 }
 

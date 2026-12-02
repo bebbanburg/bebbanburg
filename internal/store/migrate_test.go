@@ -32,6 +32,8 @@ func TestCleanupMigrationUpgrade(t *testing.T) {
 		"INSERT INTO bot_policy (category, action, note, code) VALUES ('iot-device', 'score', '', 'ua-iot-device') ON CONFLICT DO NOTHING",
 		"INSERT INTO weights (code, weight) VALUES ('ua-iot-device', 10) ON CONFLICT DO NOTHING",
 		"UPDATE feeds SET last_success = '2026-12-01T00:00:00Z', etag = 'intel:abc' WHERE kind = 'bots'",
+		// Undo the schema changes made after 6, so the later migrations run as on a real install.
+		"ALTER TABLE weights DROP COLUMN shadow",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := db.Exec(q); err != nil {

@@ -2,6 +2,7 @@ package challenge
 
 import (
 	_ "embed"
+	"fmt"
 	"html/template"
 	"io"
 	"strings"
@@ -19,9 +20,34 @@ type PageData struct {
 	Probe      template.JS
 	Honeypot   string
 	Script     template.JS
+	// For visitors without JavaScript: this challenge's event reference and
+	// who to send it to (deny_contact).
+	Ref, Contact string
+	T            Text // the wording; zero means English
+
+	Lead        string
+	ContactHref template.URL
 }
 
-func Render(w io.Writer, d PageData) error { return pageTmpl.Execute(w, d) }
+func Render(w io.Writer, d PageData) error {
+	if d.T.Lang == "" {
+		d.T = TextFor("")
+	}
+	d.Lead = fmt.Sprintf(d.T.Lead, d.SiteName)
+	d.ContactHref = contactHref(d.Contact)
+	return pageTmpl.Execute(w, d)
+}
+
+// contactHref links a deny_contact that is a URL or an e-mail address.
+func contactHref(c string) template.URL {
+	switch c = strings.TrimSpace(c); {
+	case strings.HasPrefix(c, "https://") || strings.HasPrefix(c, "http://"):
+		return template.URL(c)
+	case strings.Contains(c, "@") && !strings.ContainsAny(c, " <>\"'"):
+		return template.URL("mailto:" + c)
+	}
+	return ""
+}
 
 //go:embed blocked.html
 var blockedHTML string
@@ -36,11 +62,6 @@ type BlockedData struct {
 }
 
 func RenderBlocked(w io.Writer, d BlockedData) error {
-	switch c := strings.TrimSpace(d.Contact); {
-	case strings.HasPrefix(c, "https://") || strings.HasPrefix(c, "http://"):
-		d.ContactHref = template.URL(c)
-	case strings.Contains(c, "@") && !strings.ContainsAny(c, " <>\"'"):
-		d.ContactHref = template.URL("mailto:" + c)
-	}
+	d.ContactHref = contactHref(d.Contact)
 	return blockedTmpl.Execute(w, d)
 }

@@ -1,18 +1,18 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -43,6 +43,7 @@ type harness struct {
 	eng  *engine.Engine
 	url  string
 	seen chan http.Header
+	tap  chan []byte // verify bodies, for tests that read what a browser sent
 }
 
 func newHarness(t *testing.T) *harness {
@@ -55,7 +56,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { st.Close() })
 
-	for k, v := range map[string]string{"mode": "enforce", "challenge_difficulty": "8", "min_solve_ms": "0"} {
+	for k, v := range map[string]string{"mode": "enforce", "challenge_difficulty": "8", "min_solve_ms": "0", "pow_cost": "100", "pow_range": "8"} {
 		if err := st.SetSetting(ctx, k, v); err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +90,19 @@ func newHarness(t *testing.T) *harness {
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: h.eng, Protocols: &protos, ConnContext: listener.WithState, ReadHeaderTimeout: 5 * time.Second}
+	h.tap = make(chan []byte, 8)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == engine.VerifyPath {
+			b, _ := io.ReadAll(r.Body)
+			select {
+			case h.tap <- b:
+			default:
+			}
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		h.eng.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: handler, Protocols: &protos, ConnContext: listener.WithState, ReadHeaderTimeout: 5 * time.Second}
 	nl := listener.New(ln, &tls.Config{Certificates: []tls.Certificate{testCert(t)}})
 	nl.FollowPath = engine.VerifyPath
 	go srv.Serve(nl)
@@ -156,21 +169,20 @@ func do(t *testing.T, c *http.Client, r *http.Request) (*http.Response, string) 
 
 var tokRe = regexp.MustCompile(`name="ab-token" content="([^"]+)"`)
 
+// solve and keyOf answer a token the way the page does (PBKDF2 when offered).
 func solve(t *testing.T, tok string) string {
-	payload := tok[:strings.LastIndexByte(tok, '.')]
-	raw, _ := base64.RawURLEncoding.DecodeString(payload)
-	var v struct {
-		N string `json:"n"`
-		D int    `json:"d"`
+	t.Helper()
+	c, _, ok := challenge.Solve(tok)
+	if !ok {
+		t.Fatal("unsolvable token")
 	}
-	json.Unmarshal(raw, &v)
-	for c := 0; ; c++ {
-		s := strconv.Itoa(c)
-		sum := sha256.Sum256([]byte(v.N + ":" + s))
-		if challenge.LeadingZeroBits(sum[:]) >= v.D {
-			return s
-		}
-	}
+	return c
+}
+
+func keyOf(t *testing.T, tok string) string {
+	t.Helper()
+	_, k, _ := challenge.Solve(tok)
+	return k
 }
 
 func cleanSignals() challenge.Signals {
@@ -193,8 +205,12 @@ func (h *harness) getChallenge(c *http.Client) string {
 	return strings.ReplaceAll(m[1], "&#43;", "+")
 }
 
+// verify answers the CSS probe as a browser would unless sig already does.
 func (h *harness) verify(c *http.Client, tok string, sig challenge.Signals) (int, map[string]any) {
-	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(h.t, tok), Signals: sig, Probe: h.eng.Iss.ProbeAnswer(tok)})
+	if sig.CSS == "" {
+		sig.CSS = h.eng.Iss.CSSAnswer(tok)
+	}
+	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(h.t, tok), Key: keyOf(h.t, tok), Signals: sig, Probe: h.eng.Iss.ProbeAnswer(tok, sig)})
 	resp, body := do(h.t, c, browserReq("POST", h.url+"/.bebbanburg/verify", string(b)))
 	var out map[string]any
 	json.Unmarshal([]byte(body), &out)
@@ -293,7 +309,7 @@ func TestBadSignalsFail(t *testing.T) {
 	}
 
 	tok := h.getChallenge(c)
-	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(t, tok), Signals: cleanSignals()})
+	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(t, tok), Key: keyOf(t, tok), Signals: cleanSignals()})
 	if resp, _ := do(t, c, browserReq("POST", h.url+"/.bebbanburg/verify", string(b))); resp.StatusCode != 403 {
 		t.Fatalf("canned submission without probe passed: %d", resp.StatusCode)
 	}
@@ -493,6 +509,19 @@ func TestObserveModeNoBans(t *testing.T) {
 	if n != 0 || h.eng.PenaltyCount() != 0 {
 		t.Fatalf("observe mode banned: ip_rules=%d penalty=%d", n, h.eng.PenaltyCount())
 	}
+}
+
+// reasonEventually waits for the newest event to carry code: events are
+// written after the reply.
+func (h *harness) reasonEventually(code string) {
+	h.t.Helper()
+	var rs [][]string
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if rs = h.lastReasons(1); len(rs) > 0 && has(rs[0], code) {
+			return
+		}
+	}
+	h.t.Fatalf("%s missing: %v", code, rs)
 }
 
 func (h *harness) lastReasons(n int) [][]string {
@@ -748,6 +777,23 @@ func TestHoneypot(t *testing.T) {
 	}
 }
 
+// pressTrace is a person's mouse press on the Continue button: a curved,
+// uneven approach, off centre, held for a tenth of a second.
+func pressTrace() *challenge.Behavior {
+	b := &challenge.Behavior{V: 1, Res: .1, Now: 5200, Vis: 2000, Last: 4300, US: -1,
+		Env: []float64{1280, 800, 1, 1, 0, 85, 0, 0}, N: make([]float64, 11), K: [][]float64{}}
+	t, x, y := 4000.0, 70.0, 540.0
+	for i := range 30 {
+		t += 9 + float64(i%7)*1.3
+		x += 11 - float64(i)*.3 + float64(i%3)*.41
+		y -= 8 - float64(i)*.2 + float64(i%4)*.37
+		b.M = append(b.M, []float64{t, math.Round(x*100) / 100, math.Round(y*100) / 100, float64(1 + i%3), 0})
+	}
+	b.A = &challenge.Activation{K: 0, Tr: 1, PT: 0, T: t + 160, U: t + 260, X: x, Y: y, CX: -7.4, CY: 5.2,
+		W: 120, H: 40, SOY: 85, CW: 1, CH: 1, Pr: .5}
+	return b
+}
+
 func TestGrayZoneContinue(t *testing.T) {
 	h := newHarness(t)
 	c := h.client(true)
@@ -758,7 +804,12 @@ func TestGrayZoneContinue(t *testing.T) {
 	if code != 403 || btn == "" {
 		t.Fatalf("soft-only failure should offer Continue: %d %v", code, out)
 	}
-	b, _ := json.Marshal(challenge.Submission{Token: btn, Counter: solve(t, btn), Signals: sig})
+	if p, _ := out["probe"].(string); !strings.Contains(p, "__abp") {
+		t.Fatalf("the Continue offer must carry its own probe program: %v", out)
+	}
+	sig.Behavior = pressTrace()
+	sig.CSS = h.eng.Iss.CSSAnswer(btn)
+	b, _ := json.Marshal(challenge.Submission{Token: btn, Counter: solve(t, btn), Key: keyOf(t, btn), Signals: sig, Probe: h.eng.Iss.ProbeAnswer(btn, sig)})
 	resp, body := do(t, c, browserReq("POST", h.url+"/.bebbanburg/verify", string(b)))
 	if resp.StatusCode != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Fatalf("continue round: %d %s", resp.StatusCode, body)
@@ -868,9 +919,7 @@ func TestReplayedSignalsFlagged(t *testing.T) {
 			t.Fatalf("third network with the same signals should get the soft fail: %d %v", code, out)
 		}
 	}
-	if rs := h.lastReasons(1); !has(rs[0], "js-signals-reused") {
-		t.Fatalf("reason missing: %v", rs[0])
-	}
+	h.reasonEventually("js-signals-reused")
 	sig := cleanSignals()
 	sig.HWC, sig.Worker.HWC = 4, 4
 	c := from("127.0.0.5")
@@ -885,7 +934,9 @@ func TestHandBuiltVerifyFlagged(t *testing.T) {
 	h := newHarness(t)
 	c := h.client(true)
 	tok := h.getChallenge(c)
-	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(t, tok), Signals: cleanSignals(), Probe: h.eng.Iss.ProbeAnswer(tok)})
+	sig := cleanSignals()
+	sig.CSS = h.eng.Iss.CSSAnswer(tok)
+	b, _ := json.Marshal(challenge.Submission{Token: tok, Counter: solve(t, tok), Key: keyOf(t, tok), Signals: sig, Probe: h.eng.Iss.ProbeAnswer(tok, sig)})
 	r := browserReq("POST", h.url+"/.bebbanburg/verify", string(b))
 	r.Header.Del("Origin")
 	r.Header.Set("Sec-Fetch-Site", "none")
@@ -998,5 +1049,56 @@ func TestKeyShareChecks(t *testing.T) {
 		if rs := h.lastReasons(1); len(rs) < 1 || has(rs[0], "tls-shared-x25519") != c.want {
 			t.Errorf("%s: %v", c.name, rs)
 		}
+	}
+}
+
+// A signed agent's request goes through the whole engine; the directory host
+// does not resolve here, so the signature is parsed but left unchecked.
+func TestSignedAgentLogged(t *testing.T) {
+	h := newHarness(t)
+	c := h.client(true)
+	r := browserReq("GET", h.url+"/portfolio", "")
+	r.Host = "example.com"
+	r.Header.Set("Signature-Agent", `agent2="https://signature-agent.invalid"`)
+	r.Header.Set("Signature-Input", `sig2=("@authority" "signature-agent";key="agent2");created=1735689600;keyid="poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U";alg="ed25519";expires=4889289600;tag="web-bot-auth"`)
+	r.Header.Set("Signature", `sig2=:AAAA:`)
+	resp, err := c.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if rs := h.lastReasons(1); len(rs) == 0 || !has(rs[0], "wba-unchecked:directory") {
+		t.Fatalf("reasons: %v", rs)
+	}
+}
+
+// The interstitial speaks the visitor's language, and without JavaScript it
+// still gives the reference of the event it logged and the owner's contact.
+func TestChallengePageLocalized(t *testing.T) {
+	h := newHarness(t)
+	h.st.SetSetting(context.Background(), "deny_contact", "owner@example.com")
+	h.st.Reload(context.Background())
+	h.eng.Apply(h.st.Rules())
+	r := browserReq("GET", h.url+"/portfolio?x=1", "")
+	r.Header.Set("Accept-Language", "de-DE,de;q=0.9,en;q=0.5")
+	resp, body := do(t, h.client(false), r)
+	if resp.StatusCode != 403 || resp.Header.Get("Content-Language") != "de" {
+		t.Fatalf("%d %q", resp.StatusCode, resp.Header.Get("Content-Language"))
+	}
+	for _, want := range []string{`<html lang="de" dir="ltr">`, "<title>Ihr Browser wird überprüft</title>", "Bitte aktivieren Sie JavaScript", `href="mailto:owner@example.com"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	m := regexp.MustCompile(`<code>([0-9a-f]{12})</code>`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no reference for visitors without JavaScript")
+	}
+	var evs []store.Event
+	for deadline := time.Now().Add(5 * time.Second); len(evs) == 0 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		evs, _ = h.st.RecentEvents(context.Background(), store.EventFilter{Ref: m[1], Limit: 1})
+	}
+	if len(evs) != 1 || evs[0].Action != engine.Challenge {
+		t.Fatalf("reference %s does not name the challenge event: %+v", m[1], evs)
 	}
 }

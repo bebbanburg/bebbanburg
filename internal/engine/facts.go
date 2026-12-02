@@ -110,3 +110,12 @@ func (e *Engine) warnPrivate(ip netip.Addr) {
 
 // IPv6 clients are keyed by /64: one subscriber can rotate through a whole /64.
 func clientKey(ip netip.Addr) string { return listener.ClientKey(ip) }
+
+// osClass is the TCP stack's OS family, or "" when the SYN was not seen or
+// matched no family: a generic label can't bind a cookie.
+func (f facts) osClass() string {
+	if f.tcp == nil || f.tcp.OS == "other" {
+		return ""
+	}
+	return f.tcp.OS
+}

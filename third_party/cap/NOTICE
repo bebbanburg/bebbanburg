@@ -1,0 +1,2 @@
+Parts of the behaviour scoring are ported from Cap (https://github.com/tiagozip/cap) at commit a2ce595,
+licensed under the Apache License 2.0 (LICENSE in this folder). Changes: rewritten in Go.

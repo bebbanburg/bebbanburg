@@ -21,8 +21,12 @@ type Settings struct {
 	TokenTTL               time.Duration
 	Clearance              time.Duration
 	BindV4, BindV6         int
+	BindTCPOS              bool
+	WebBotAuth             bool
 	SignalFailAt           int
 	MinSolveMillis         int
+	PowCost                int
+	PowRange               int
 	MaxFailures            int
 	Penalty                time.Duration
 	PromoteAfter           int
@@ -110,8 +114,12 @@ func parseSettings(kv map[string]string) (Settings, error) {
 		Clearance:              time.Duration(num("clearance_hours")) * time.Hour,
 		BindV4:                 num("bind_v4_bits"),
 		BindV6:                 num("bind_v6_bits"),
+		BindTCPOS:              flag("bind_tcp_os"),
+		WebBotAuth:             flag("web_bot_auth"),
 		SignalFailAt:           num("signal_fail_at"),
 		MinSolveMillis:         num("min_solve_ms"),
+		PowCost:                num("pow_cost"),
+		PowRange:               num("pow_range"),
 		MaxFailures:            num("max_failures"),
 		Penalty:                time.Duration(num("penalty_minutes")) * time.Minute,
 		PromoteAfter:           num("learn_promote_after"),
@@ -161,8 +169,22 @@ func parseSettings(kv map[string]string) (Settings, error) {
 			st.BadStatus[n] = true
 		}
 	}
-	if st.Difficulty < 0 || st.Difficulty > 32 {
-		errs = append(errs, "challenge_difficulty must be 0..32")
+	// maxPowIterations is about 20 s of a desktop browser, for the most
+	// suspicious clients only.
+	const maxPowIterations = 20_000_000
+	if st.Difficulty < 0 || st.Difficulty > 20 {
+		errs = append(errs, "challenge_difficulty must be 0..20")
+	}
+	if st.PowCost != 0 && (st.PowCost < 100 || st.PowCost > 100000) {
+		errs = append(errs, "pow_cost must be 0 or 100..100000")
+	}
+	if st.PowRange < 1 || st.PowRange > 100000 {
+		errs = append(errs, "pow_range must be 1..100000")
+	}
+	if st.ChallengeExtraBitsMax < 0 || st.ChallengeExtraBitsMax > 4 {
+		errs = append(errs, "challenge_extra_bits_max must be 0..4")
+	} else if worst := int64(st.PowCost) * int64(st.PowRange+st.PowRange/4) << st.ChallengeExtraBitsMax; worst > maxPowIterations {
+		errs = append(errs, fmt.Sprintf("pow_cost x pow_range too large: a page at the top escalation may need %d PBKDF2 iterations, at most %d", worst, maxPowIterations))
 	}
 	if st.BindV4 < 0 || st.BindV4 > 32 || st.BindV6 < 0 || st.BindV6 > 128 {
 		errs = append(errs, "bind_v4_bits/bind_v6_bits out of range")

@@ -1,0 +1,240 @@
+{
+ "s": {
+  "act": false,
+  "aerr": false,
+  "arch": "x86",
+  "bh": {
+   "a": null,
+   "env": [
+    1280,
+    657,
+    1,
+    1,
+    0,
+    -657,
+    0,
+    0
+   ],
+   "k": [],
+   "last": -1,
+   "m": [],
+   "n": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "now": 2190.4,
+   "res": 0.1,
+   "us": -1,
+   "v": 1,
+   "vis": -1
+  },
+  "bid": "",
+  "brands": [
+   {
+    "brand": "Chromium",
+    "version": "158"
+   },
+   {
+    "brand": "Not.A/Brand",
+    "version": "24"
+   },
+   {
+    "brand": "Google Chrome",
+    "version": "158"
+   }
+  ],
+  "brave": false,
+  "cdp": false,
+  "chr": true,
+  "cnv": false,
+  "css": "transform: translate(21px, 26px) rotate(15deg); z-index: 26; color: rgba(186, 148, 149, 0.25); margin: 29px 49px; background-color: rgb(122, 38, 176);",
+  "ddg": false,
+  "det": false,
+  "dm": 16,
+  "eng": "v8",
+  "evl": 33,
+  "fonts": {
+   "consolas": true,
+   "dejavu": true,
+   "hneue": false,
+   "liberation": true,
+   "menlo": false,
+   "segoe": true
+  },
+  "ftr": true,
+  "glb": false,
+  "glh": "937e3ec7",
+  "glr": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "glx": true,
+  "gpufb": false,
+  "h264": "probably",
+  "he": {
+   "arch": "",
+   "bits": "",
+   "fvl": [],
+   "pv": ""
+  },
+  "hov": 1,
+  "hwc": 4,
+  "ifr": {
+   "brands": "Chromium/158,Not.A/Brand/24,Google Chrome/158",
+   "hwc": 4,
+   "langs": [
+    "en-US",
+    "en"
+   ],
+   "plat": "Win32",
+   "tz": "Asia/Tokyo",
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+   "wd": false
+  },
+  "inp": false,
+  "langs": [
+   "en-US",
+   "en"
+  ],
+  "loc": "en-US",
+  "mob": false,
+  "mtp": 0,
+  "ntf": false,
+  "osc": "",
+  "outer": [
+   0,
+   0
+  ],
+  "papi": {
+   "andr": false,
+   "desk": true
+  },
+  "pdf": true,
+  "perms": 0,
+  "pl": "Win32",
+  "plat": "Windows",
+  "plg": {
+   "mimes": 2,
+   "names": [
+    "PDF Viewer",
+    "Chrome PDF Viewer",
+    "Chromium PDF Viewer",
+    "Microsoft Edge PDF Viewer",
+    "WebKit built-in PDF"
+   ],
+   "real": true
+  },
+  "plugins": 5,
+  "proc": false,
+  "rs": "e2020e12",
+  "sbw": 15,
+  "scr": [
+   1600,
+   900
+  ],
+  "tamp": [],
+  "tick": 0.09999999776482582,
+  "tm": [
+   1892.1,
+   2142.3,
+   1.4,
+   2152.6
+  ],
+  "tmd": 0,
+  "tz": "Asia/Tokyo",
+  "tzo": [
+   -540,
+   -540
+  ],
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+  "uad": true,
+  "uadn": true,
+  "vis": "hidden",
+  "w": {
+   "dm": 16,
+   "gl": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+   "glh": "937e3ec7",
+   "hwc": 4,
+   "langs": [
+    "en-US",
+    "en"
+   ],
+   "pl": "Win32",
+   "rs": "e2020e12",
+   "tz": "Asia/Tokyo",
+   "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
+   "wd": false
+  },
+  "wd": false,
+  "wdt": false,
+  "wdtype": "boolean",
+  "x": {
+   "ag": [],
+   "asp": false,
+   "atx": [
+    "rgb(0, 102, 204)",
+    false
+   ],
+   "cdpn": false,
+   "dg": [],
+   "doc": false,
+   "dpr": 1,
+   "ext": false,
+   "fm": 1156.97,
+   "fw": [
+    1200.88,
+    1156.97,
+    989.66,
+    1200.88,
+    1156.97,
+    1080.19,
+    1213.5,
+    1156.97,
+    1156.97,
+    1156.97,
+    1370.47,
+    1215.84,
+    1203.86,
+    1122.47,
+    1156.97,
+    1200.88,
+    1282.19
+   ],
+   "ha": [
+    "lang",
+    "dir"
+   ],
+   "ig": [],
+   "inner": [
+    1280,
+    657
+   ],
+   "jug": null,
+   "lc": [
+    2147483647,
+    false
+   ],
+   "lg1": true,
+   "rt": false,
+   "sd": [],
+   "shd": {
+    "r": "ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "t": "hlsl"
+   },
+   "tzd": 0,
+   "tzn": -540,
+   "vc": [
+    25,
+    17,
+    296
+   ],
+   "ws": 4
+  }
+ }
+}

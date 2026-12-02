@@ -17,6 +17,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/gpu"
 	"github.com/bebbanburg/bebbanburg/internal/ratelimit"
 	"github.com/bebbanburg/bebbanburg/internal/store"
+	"github.com/bebbanburg/bebbanburg/internal/webbotauth"
 )
 
 const (
@@ -67,6 +68,7 @@ type Engine struct {
 	strikes       strikes
 	rot           rotation
 	reuse         reuse
+	wba           webbotauth.Verifier
 
 	counts sync.Map
 }
@@ -97,7 +99,8 @@ func (e *Engine) Apply(r *store.Rules) {
 	}
 	e.Iss.SetConfig(challenge.Config{
 		Difficulty: s.Difficulty, TokenTTL: s.TokenTTL, ClearanceTTL: s.Clearance,
-		BindV4Bits: s.BindV4, BindV6Bits: s.BindV6, SignalFailAt: s.SignalFailAt, MinSolveMillis: s.MinSolveMillis,
+		BindV4Bits: s.BindV4, BindV6Bits: s.BindV6, BindOS: s.BindTCPOS, SignalFailAt: s.SignalFailAt, MinSolveMillis: s.MinSolveMillis,
+		PowCost: s.PowCost, PowRange: s.PowRange, PowPool: true,
 	})
 	e.applied = r
 }

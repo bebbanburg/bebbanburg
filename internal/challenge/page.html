@@ -1,12 +1,13 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{.T.Lang}}" dir="{{.T.Dir}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="ab-token" content="{{.Token}}">
 <meta name="ab-diff" content="{{.Difficulty}}">
-<title>Checking your browser</title>
+<meta name="ab-l" content="{{.T.ScriptJSON}}">
+<title>{{.T.Title}}</title>
 <style>
 :root { --bg:#fafaf9; --fg:#1c1917; --muted:#78716c; --accent:#2563eb; }
 @media (prefers-color-scheme: dark) { :root { --bg:#0c0a09; --fg:#f5f5f4; --muted:#a8a29e; --accent:#60a5fa; } }
@@ -20,16 +21,23 @@ p { color:var(--muted); margin:.25rem 0; }
 .bar i { display:block; height:100%; width:30%; background:var(--accent); animation:s 1.2s ease-in-out infinite; }
 @keyframes s { 0%{transform:translateX(-100%)} 100%{transform:translateX(340%)} }
 .err .bar { display:none; }
+@media (prefers-reduced-motion: reduce) { .bar i { animation:none; width:100%; opacity:.5; } }
 #msg { white-space:pre-line; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+.ref { font-size:.875rem; }
+.ref code { font-size:1rem; color:var(--fg); }
+a { color:var(--accent); }
 </style>
 </head>
 <body>
 <main><div class="box" id="box">
-  <h1>Checking your browser</h1>
-  <p>{{.SiteName}} is making sure you're a person. This takes a second.</p>
-  <div class="bar"><i></i></div>
-  <p id="msg"></p>
-  <noscript><p>Please enable JavaScript to continue.</p></noscript>
+  <h1>{{.T.Title}}</h1>
+  <p>{{.Lead}}</p>
+  <div class="bar" aria-hidden="true"><i></i></div>
+  <p id="msg" role="status" aria-live="polite"></p>
+  <p id="alert" class="sr" role="alert"></p>
+  <noscript><p>{{.T.NoScript}}</p>{{if .Ref}}<p class="ref">{{.T.NoScriptRef}}<br><code>{{.Ref}}</code>
+  {{- if .ContactHref}}<br><a href="{{.ContactHref}}">{{.Contact}}</a>{{else if .Contact}}<br>{{.Contact}}{{end}}</p>{{end}}</noscript>
 </div></main>
 {{if .Honeypot}}<a href="{{.Honeypot}}" style="display:none" aria-hidden="true" tabindex="-1" rel="nofollow">archive</a>{{end}}
 <script>{{.Probe}}</script>

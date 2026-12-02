@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"strconv"
+	"strings"
 	_ "time/tzdata" // zone rules inside the binary (no system zoneinfo needed)
 )
 
@@ -42,7 +44,7 @@ type Signals struct {
 	GLX         bool         `json:"glx"`
 	MaxTouch    int          `json:"mtp"`
 	Scrollbar   int          `json:"sbw"`
-	Arch        string       `json:"arch"` // x86 | arm | "" from the sign of a WebAssembly NaN
+	Arch        string       `json:"arch"` // x86 | arm | "" from the sign of the FPU's default NaN
 	FineHover   int          `json:"hov"`  // a mouse-like primary pointer that can hover
 	Fonts       *Fonts       `json:"fonts"`
 	TextDelta   float64      `json:"tmd"` // 10*w("m") - w("mmmmmmmmmm"): 0 unless text metrics are noised
@@ -63,8 +65,20 @@ type Signals struct {
 	Locale      string       `json:"loc"`
 	Process     bool         `json:"proc"`
 	Brave       bool         `json:"brave"` // navigator.brave (farbles canvas/plugins by design)
+	DDG         bool         `json:"ddg"`   // navigator.duckduckgo
+	PDF         *bool        `json:"pdf"`   // navigator.pdfViewerEnabled; nil where the browser lacks it
 	GPUFallback bool         `json:"gpufb"`
 	HE          *HighEntropy `json:"he"`
+
+	Behavior *Behavior `json:"bh"`
+	Extra    *Extra    `json:"x"`
+	// A canvas scene seeded by the token, drawn on the page and in the worker.
+	Seeded string `json:"rs"`
+	// The cssText of the token's declaration block (probe.go cssProbe).
+	CSS string `json:"css"`
+	// Stage timings in ms: collection, proof of work, probe, and script start
+	// to submit.
+	Timing []float64 `json:"tm"`
 }
 
 // navigator.userAgentData.getHighEntropyValues(), Chromium only.
@@ -75,10 +89,19 @@ type HighEntropy struct {
 	FullVersionList []Brand `json:"fvl"`
 }
 
+// BindString is the part of the signals the page's probe program folds into
+// its answer; main.ts builds the same string (bindOf).
+func (s Signals) BindString() string {
+	return strings.Join([]string{s.UA, s.GLRenderer, s.GLHash, s.TZ, strings.Join(s.Langs, ","), strconv.Itoa(s.HWC),
+		strconv.Itoa(s.Screen[0]) + "x" + strconv.Itoa(s.Screen[1]), strconv.Itoa(s.Outer[0]) + "x" + strconv.Itoa(s.Outer[1]),
+		strconv.Itoa(s.EvalLen), s.NavPlat, strconv.Itoa(s.MaxTouch), s.Locale, s.Arch, s.Engine}, "|")
+}
+
 // ReplayKey hashes everything a device reports the same way on every visit, so
 // one capture replayed through a proxy pool keeps the same key.
 func (s Signals) ReplayKey() string {
 	s.Visibility, s.Activated, s.Input, s.AutoErr = "", false, false, false
+	s.Behavior, s.Timing, s.Extra, s.Seeded, s.CSS = nil, nil, nil, "", ""
 	b, _ := json.Marshal(s)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:16])
@@ -107,10 +130,13 @@ type Fonts struct {
 
 // Stealth patches applied to the top window often miss new browsing contexts.
 type Iframe struct {
-	UA        string `json:"ua"`
-	Webdriver bool   `json:"wd"`
-	Platform  string `json:"plat"`
-	TZ        string `json:"tz"`
+	UA        string   `json:"ua"`
+	Webdriver bool     `json:"wd"`
+	Platform  string   `json:"plat"`
+	TZ        string   `json:"tz"`
+	Langs     []string `json:"langs"`
+	HWC       int      `json:"hwc"`
+	Brands    string   `json:"brands"` // "brand/version,..."; empty without userAgentData
 }
 
 type Brand struct {
@@ -129,6 +155,7 @@ type Worker struct {
 	TZ        string   `json:"tz"`
 	GL        string   `json:"gl"`
 	GLHash    string   `json:"glh"`
+	Seeded    string   `json:"rs"`
 }
 
 type UAView struct {
@@ -146,4 +173,6 @@ type Hints struct {
 	FullVersionList, PlatformVersion, Arch, Bitness string
 }
 
+// Weights gives a code's weight; -1 means the code is in shadow: logged as
+// "shadow:<code>" and never scored.
 type Weights func(code string) int

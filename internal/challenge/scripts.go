@@ -63,6 +63,15 @@ func (s *Scripts) Script() (string, error) {
 	return cur.JS, nil
 }
 
+// Encode writes a plain submission the way today's script would send it.
+func (s *Scripts) Encode(plain []byte) ([]byte, error) {
+	cur, _, err := s.builds()
+	if err != nil {
+		return nil, err
+	}
+	return cur.Encode(plain)
+}
+
 // Decode returns the submission with plain key names; ok is false when no live
 // copy of the script sent it.
 func (s *Scripts) Decode(body []byte) (plain []byte, ok bool) {

@@ -19,7 +19,7 @@ import (
 
 func (e *Engine) bind(f facts) string { return e.Iss.Binding(f.ip, f.ja4, f.h2, f.uaRaw) }
 
-func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts, score int) {
+func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts, score int, ref string) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -42,19 +42,22 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 			extra = min(extra, s.ChallengeExtraBitsMax/2)
 		}
 	}
-	tok, diff := e.Iss.IssueHarder(e.bind(f), r.URL.RequestURI(), extra)
+	text := challenge.TextFor(r.Header.Get("Accept-Language"))
 	h.Set("Accept-CH", acceptCH)
+	h.Set("Content-Language", text.Lang)
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method == http.MethodHead {
-		return
+		return // no token: HEAD must not drain the puzzle pool
 	}
+	tok, diff := e.Iss.IssueHarder(e.bind(f), r.URL.RequestURI(), extra)
 	js, err := e.scripts().Script()
 	if err != nil {
 		e.Log.Error("challenge script", "err", err)
 		return
 	}
-	if err := challenge.Render(w, challenge.PageData{Token: tok, Difficulty: diff, SiteName: rules.Settings.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath, Script: template.JS(js)}); err != nil {
+	if err := challenge.Render(w, challenge.PageData{Token: tok, Difficulty: diff, SiteName: s.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath, Script: template.JS(js),
+		Ref: ref, Contact: s.DenyContact, T: text}); err != nil {
 		e.Log.Error("render challenge", "err", err)
 	}
 }
@@ -69,11 +72,15 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		return
 	case r.URL.Path == strings.TrimSuffix(BeaconPath, ".js") && r.Method == http.MethodPost:
 		if c, err := r.Cookie(challenge.CookieName); err == nil {
-			if ok, _, id := e.Iss.CheckClearance(c.Value, e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.ip); ok {
+			if ok, _, id := e.Iss.CheckClearance(c.Value, e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip); ok {
 				e.sess.beacon(id, time.Now())
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.URL.Path == ErrorPath && r.Method == http.MethodPost {
+		e.clientError(w, r, rules, f)
 		return
 	}
 	if r.URL.Path != VerifyPath || r.Method != http.MethodPost {
@@ -110,8 +117,8 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "retry": true})
 		return
 	}
-	var sub challenge.Submission
-	if err := json.Unmarshal(plain, &sub); err != nil {
+	sub, err := challenge.ParseSubmission(plain)
+	if err != nil {
 		writeJSON(http.StatusBadRequest, map[string]any{"ok": false})
 		return
 	}
@@ -119,34 +126,29 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		OS: f.ua.OS, SecCHUA: r.Header.Get("Sec-CH-UA"), AcceptLang: r.Header.Get("Accept-Language"),
 		Hints: challenge.Hints{FullVersionList: r.Header.Get("Sec-CH-UA-Full-Version-List"), PlatformVersion: r.Header.Get("Sec-CH-UA-Platform-Version"),
 			Arch: r.Header.Get("Sec-CH-UA-Arch"), Bitness: r.Header.Get("Sec-CH-UA-Bitness")}}
-	res := e.Iss.Verify(sub, e.bind(f), f.uaRaw, view, rules.W)
+	res := e.Iss.Verify(sub, e.bind(f), f.uaRaw, view, rules.Judge)
+	failAt := e.Iss.Config().SignalFailAt
 	if res.Fatal == "" {
 		for _, code := range e.verifyRequest(r, f) {
-			if w := rules.W(code); w > 0 {
-				res.Score += w
-				res.Reasons = append(res.Reasons, code)
-				res.OK = res.Score < e.Iss.Config().SignalFailAt
-			}
+			res.Add(code, rules.Judge, failAt)
 		}
 	}
 	if d := e.Data(); d != nil && res.Fatal == "" && f.cc != "" && sub.Signals.TZ != "" && !challenge.PrivacyMode(sub.Signals, view) {
 		if ccs := d.Geo.TZCountries(sub.Signals.TZ); len(ccs) > 0 && !slices.Contains(ccs, f.cc) {
-			if w := rules.W("js-tz-country-mismatch"); w > 0 {
-				res.Score += w
-				res.Reasons = append(res.Reasons, "js-tz-country-mismatch")
-				res.OK = res.Score < e.Iss.Config().SignalFailAt
-			}
+			res.Add("js-tz-country-mismatch", rules.Judge, failAt)
 		}
 	}
 
 	if s := rules.Settings; res.Fatal == "" && s.SignalsReuseMax > 0 && s.SignalsReuseWindow > 0 && !challenge.PrivacyMode(sub.Signals, view) {
 		prefix := challenge.Prefix(f.ip, s.BindV4, s.BindV6)
 		if e.reuse.observe(sub.Signals.ReplayKey(), prefix, s.SignalsReuseWindow) > s.SignalsReuseMax {
-			if w := rules.W("js-signals-reused"); w > 0 {
-				res.Score += w
-				res.Reasons = append(res.Reasons, "js-signals-reused")
-				res.OK = res.Score < e.Iss.Config().SignalFailAt
-			}
+			res.Add("js-signals-reused", rules.Judge, failAt)
+		}
+	}
+	// Measured timings never repeat to a tenth of a millisecond; recorded ones do.
+	if s := rules.Settings; res.Fatal == "" && s.SignalsReuseWindow > 0 {
+		if k := sub.Signals.TimingKey(); k != "" && e.reuse.observe(k, challenge.Prefix(f.ip, s.BindV4, s.BindV6), s.SignalsReuseWindow) > 1 {
+			res.Add("js-timing-reused", rules.Judge, failAt)
 		}
 	}
 
@@ -161,39 +163,46 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 			if challenge.SoftwareRenderer(sub.Signals.GLRenderer) {
 				code = "" // already js-software-gl
 			}
-			if w := rules.W(code); code != "" && w > 0 {
-				res.Score += w
-				res.Reasons = append(res.Reasons, code)
-				res.OK = res.Score < e.Iss.Config().SignalFailAt
+			if code != "" {
+				res.Add(code, rules.Judge, failAt)
 			}
 		}
 	}
 
 	if res.Fatal == "" && e.GPU != nil && sub.Signals.GLX && !challenge.PrivacyMode(sub.Signals, view) {
 		vm, om := e.GPU.Index().Verdict(sub.Signals.GLHash, gpu.Vendor(sub.Signals.GLRenderer), f.ua.OS)
-		for code, hit := range map[string]bool{"js-gl-hash-vendor-mismatch": vm, "js-gl-hash-os-mismatch": om} {
-			if w := rules.W(code); hit && w > 0 {
-				res.Score += w
-				res.Reasons = append(res.Reasons, code)
-				res.OK = res.Score < e.Iss.Config().SignalFailAt
-			}
+		if vm {
+			res.Add("js-gl-hash-vendor-mismatch", rules.Judge, failAt)
+		}
+		if om {
+			res.Add("js-gl-hash-os-mismatch", rules.Judge, failAt)
 		}
 	}
 
-	failed := func() {
-		if !rules.Settings.Observe && pen.Fail(key) {
-			e.ban(f.ip, "penalty", "challenge failures", rules.Settings.Penalty, rules.Settings)
+	// Forged or replayed submissions and hard tells are bot work; a failure on
+	// soft signals alone may be a real browser we misjudge, so its ban stays
+	// in memory.
+	failed := func(certain bool) {
+		s := rules.Settings
+		s.PersistBans = s.PersistBans && certain
+		if !s.Observe && pen.Fail(key) {
+			e.ban(f.ip, "penalty", "challenge failures", s.Penalty, s)
 		}
 	}
 	d := Decision{Score: res.Score, Reasons: res.Reasons}
 	switch {
+	case res.Fatal == "busy":
+		e.count("busy")
+		w.Header().Set("Retry-After", "5")
+		writeJSON(http.StatusServiceUnavailable, map[string]any{"ok": false, "busy": true})
+		return
 	case res.Fatal == "expired" || res.Fatal == "binding-mismatch":
 		d.Action, d.Reasons = Fail, append(d.Reasons, res.Fatal)
 		e.record(r, f, d, rules)
 		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "retry": true})
 		return
 	case res.Fatal != "":
-		failed()
+		failed(true)
 		d.Action, d.Reasons = Fail, append(d.Reasons, res.Fatal)
 		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "ref": e.record(r, f, d, rules)})
 		return
@@ -202,13 +211,14 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		// button instead of a dead end, without a penalty.
 		d.Action, d.Reasons = Fail, append(d.Reasons, "offer-continue")
 		e.record(r, f, d, rules)
-		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "button": e.Iss.IssueButton(e.bind(f), res.Return)})
+		btn := e.Iss.IssueButton(e.bind(f), res.Return)
+		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "button": btn, "probe": string(e.Iss.ProbeJS(btn))})
 		return
 	case !res.OK && !hardReason(res.Reasons, rules) && res.Score < rules.Settings.ContinueMaxScore && res.Button:
 		res.OK = true
 		d.Reasons = append(d.Reasons, "continue-click")
 	case !res.OK:
-		failed()
+		failed(certainReason(res.Reasons, rules))
 		d.Action = Fail
 		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "ref": e.record(r, f, d, rules)})
 		return
@@ -218,7 +228,7 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	if res.Score > 0 {
 		short = time.Duration(rules.Settings.ClearanceBorderlineMin) * time.Minute
 	}
-	val, ttl := e.Iss.ClearanceFor(e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.ip, short)
+	val, ttl := e.Iss.ClearanceFor(e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip, short)
 	setClearance(w, val, ttl)
 	d.Action = Pass
 	if s := sub.Signals; e.GPU != nil && res.Score == 0 && s.GLX && s.GLHash != "" && !challenge.PrivacyMode(s, view) {
@@ -251,6 +261,31 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	}
 	e.record(r, f, d, rules)
 	writeJSON(http.StatusOK, map[string]any{"ok": true, "return": res.Return})
+}
+
+// ErrorPath receives the challenge page's report when its check could not
+// finish (worker blocked, timeout, network): failures the verify endpoint
+// never sees.
+const ErrorPath = "/.bebbanburg/e"
+
+var clientStages = map[string]bool{"timeout": true, "network": true, "reply": true, "reload-loop": true, "script": true}
+
+func (e *Engine) clientError(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts) {
+	key := clientKey(f.ip)
+	if rules.IPDeny.Contains(f.ip) || e.pen.Load().Banned(key) || !e.lim.Load().Allow(key) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 64))
+	stage := strings.TrimSpace(string(b))
+	if !clientStages[stage] {
+		stage = "other"
+	}
+	e.count("client-error")
+	ref := e.record(r, f, Decision{Action: Fail, Reasons: []string{"client-error", "client-" + stage}}, rules)
+	w.Header().Set("Content-Type", "text/plain")
+	w.Header().Set("Cache-Control", "no-store")
+	io.WriteString(w, ref)
 }
 
 // Asked for on the challenge page; Chromium sends them on the page's verify fetch().
@@ -298,6 +333,17 @@ func (e *Engine) learnable(f facts) bool {
 func hardReason(reasons []string, rules *store.Rules) bool {
 	for _, r := range reasons {
 		if rules.W(r) >= 100 {
+			return true
+		}
+	}
+	return false
+}
+
+// certainReason is a hard reason that isn't a judgement of how a person moved:
+// only those make a ban permanent.
+func certainReason(reasons []string, rules *store.Rules) bool {
+	for _, r := range reasons {
+		if rules.W(r) >= 100 && !strings.HasPrefix(r, "bh-") {
 			return true
 		}
 	}

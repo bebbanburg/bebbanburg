@@ -14,12 +14,13 @@ import (
 
 const CookieName = "__ab_clr"
 
-func (is *Issuer) Clearance(fpBind string, ip netip.Addr) (string, time.Duration) {
-	return is.ClearanceFor(fpBind, ip, 0)
+func (is *Issuer) Clearance(fpBind, osClass string, ip netip.Addr) (string, time.Duration) {
+	return is.ClearanceFor(fpBind, osClass, ip, 0)
 }
 
 // A ttl of 0 or above the configured lifetime means the configured lifetime.
-func (is *Issuer) ClearanceFor(fpBind string, ip netip.Addr, ttl time.Duration) (string, time.Duration) {
+// osClass is the TCP stack's OS family ("" when the SYN was not seen).
+func (is *Issuer) ClearanceFor(fpBind, osClass string, ip netip.Addr, ttl time.Duration) (string, time.Duration) {
 	if full := is.Config().ClearanceTTL; ttl <= 0 || ttl > full {
 		ttl = full
 	}
@@ -32,15 +33,18 @@ func (is *Issuer) ClearanceFor(fpBind string, ip netip.Addr, ttl time.Duration) 
 	}
 	nb := make([]byte, 8)
 	_, _ = rand.Read(nb)
-	return is.clearance(hex.EncodeToString(nb), now.Unix(), now.Add(ttl).Unix(), fpBind, p4, p6), ttl
+	if !is.Config().BindOS {
+		osClass = ""
+	}
+	return is.clearance(hex.EncodeToString(nb), now.Unix(), now.Add(ttl).Unix(), fpBind, p4, p6, osClass), ttl
 }
 
 // Happy Eyeballs switches address family early. After this window an empty slot
 // fails, so one solve can't be spread over a proxy pool.
 const SlotFillWindow = 10 * time.Minute
 
-func (is *Issuer) clearance(id string, iat, exp int64, fp, p4, p6 string) string {
-	return is.sign("clr", fmt.Sprintf("v2~%s~%d~%d~%s~%s~%s", id, iat, exp, fp, p4, p6))
+func (is *Issuer) clearance(id string, iat, exp int64, fp, p4, p6, os string) string {
+	return is.sign("clr", fmt.Sprintf("v3~%s~%d~%d~%s~%s~%s~%s", id, iat, exp, fp, p4, p6, os))
 }
 
 func (is *Issuer) FPBinding(ja4, h2, ua string) string {
@@ -68,13 +72,23 @@ func (is *Issuer) prefixHash(ip netip.Addr) (int, string) {
 
 // A dual-stack client that switches address family fills the cookie's empty
 // slot once, returned as refresh, instead of being challenged again.
-func (is *Issuer) CheckClearance(v, fpBind string, ip netip.Addr) (ok bool, refresh, id string) {
+//
+// A cookie earned on one TCP stack fails on another (a solve in a real
+// browser handed to a script farm), but only when both stacks are known: a
+// missed SYN never costs a person a challenge.
+func (is *Issuer) CheckClearance(v, fpBind, osClass string, ip netip.Addr) (ok bool, refresh, id string) {
 	payload, ok := is.open("clr", v)
 	if !ok {
 		return false, "", ""
 	}
 	parts := strings.Split(payload, "~")
-	if len(parts) != 7 || parts[0] != "v2" {
+	switch {
+	case len(parts) == 7 && parts[0] == "v2":
+		parts = append(parts, "")
+	case len(parts) != 8 || parts[0] != "v3":
+		return false, "", ""
+	}
+	if os := parts[7]; os != "" && osClass != "" && os != osClass && is.Config().BindOS {
 		return false, "", ""
 	}
 	id = parts[1]
@@ -101,7 +115,7 @@ func (is *Issuer) CheckClearance(v, fpBind string, ip netip.Addr) (ok bool, refr
 			return false, "", ""
 		}
 		*slot = h
-		return true, is.clearance(id, iat, exp, parts[4], p4, p6), id
+		return true, is.clearance(id, iat, exp, parts[4], p4, p6, parts[7]), id
 	default:
 		return subtle.ConstantTimeCompare([]byte(*slot), []byte(h)) == 1, "", id
 	}

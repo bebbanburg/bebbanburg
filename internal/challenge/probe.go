@@ -11,15 +11,16 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 )
 
-// A per-token program the client must run. Two op kinds read CSS layout
+// A per-token program the client must run. Three op kinds read CSS layout
 // (sizes chosen at run time from the state), so solving it needs a real layout
 // engine: regexes and DOM emulators like jsdom get every size as 0. The code's
 // wording also varies per token. Ops are uint32 so JS and Go agree.
 
 type probeOp struct {
-	kind byte // 0 add, 1 xor, 2 mul, 3 rotl, 4 box size, 5 flex offset
+	kind byte // 0 add, 1 xor, 2 mul, 3 rotl, 4 box size, 5 flex offset, 6 transformed box
 	c    uint32
 }
 
@@ -30,9 +31,9 @@ func (is *Issuer) probeProgram(nonce string) (uint32, []probeOp) {
 	ops := make([]probeOp, n)
 	for i := range ops {
 		b := seed[5+i*5:]
-		ops[i] = probeOp{kind: b[0] % 6, c: binary.BigEndian.Uint32(b[1:5])}
+		ops[i] = probeOp{kind: b[0] % 7, c: binary.BigEndian.Uint32(b[1:5])}
 	}
-	ops[2].kind, ops[n-2].kind = 4, 5
+	ops[2].kind, ops[4].kind, ops[n-2].kind = 4, 6, 5
 	for i := range ops {
 		switch ops[i].kind {
 		case 2:
@@ -65,9 +66,34 @@ func boxSize(x uint32) (w, h uint32) {
 
 func flexGap(x uint32) uint32 { return 4 + x&63 + (x>>6)&31 }
 
+// transformed is the bounding box of a w x h box under scale(s) rotate(90deg):
+// whole pixels in every engine once rounded (cos 90deg is 6e-17, not 0).
+func transformed(x uint32) (w, h uint32) {
+	bw, bh, s := 8+x&15, 8+(x>>4)&15, 1+(x>>8)&3
+	return s * bh, s * bw
+}
+
+// bindKey seeds the hash that folds the submitted signals into the program's
+// start state, so the layout ops have to run on the values being sent: an
+// answer solved once can't be paired with other signals.
+func (is *Issuer) bindKey(nonce string) (h, m uint32) {
+	k := is.probeStream("probe-bind", nonce, 8)
+	return binary.BigEndian.Uint32(k[0:4]), binary.BigEndian.Uint32(k[4:8]) | 1
+}
+
+// bindHash walks UTF-16 code units, as JS charCodeAt does.
+func (is *Issuer) bindHash(nonce, bind string) uint32 {
+	h, m := is.bindKey(nonce)
+	for _, c := range utf16.Encode([]rune(bind)) {
+		h = (h ^ uint32(c)) * m
+	}
+	return h
+}
+
 // With layout false the sizes read as 0, as in a DOM emulator.
-func (is *Issuer) probeAnswer(nonce string, layout bool) uint32 {
+func (is *Issuer) probeAnswer(nonce string, layout bool, bind string) uint32 {
 	x, ops := is.probeProgram(nonce)
+	x ^= is.bindHash(nonce, bind)
 	for _, op := range ops {
 		switch op.kind {
 		case 0:
@@ -86,6 +112,11 @@ func (is *Issuer) probeAnswer(nonce string, layout bool) uint32 {
 		case 5:
 			if layout {
 				x ^= op.c * flexGap(x)
+			}
+		case 6:
+			if layout {
+				w, h := transformed(x)
+				x += op.c * (w<<8 | h)
 			}
 		}
 	}
@@ -147,9 +178,12 @@ func (is *Issuer) probeJS(nonce string) string {
 	s := &styler{b: is.probeStream("probe-style", nonce, 32)}
 	used := map[string]bool{}
 	v, d, host, root, mk, a, b2, t := s.name(used), s.name(used), s.name(used), s.name(used), s.name(used), s.name(used), s.name(used), s.name(used)
+	q, h, i := s.name(used), s.name(used), s.name(used)
+	h0, m := is.bindKey(nonce)
 
 	var js strings.Builder
-	fmt.Fprintf(&js, "var __abp=function(){var %s=%s,%s=%s,%s,%s,%s,%s=document.createElement(\"div\"),%s;", v, s.lit(x), d, s.lit(s.u32()), a, b2, t, host, root)
+	fmt.Fprintf(&js, "var __abp=function(%s){%s=String(%s);var %s=%s,%s=%s,%s,%s,%s,%s=document.createElement(\"div\"),%s,%s=%s,%s;", q, q, q, v, s.lit(x), d, s.lit(s.u32()), a, b2, t, host, root, h, s.lit(h0), i)
+	fmt.Fprintf(&js, "for(%s=0;%s<%s.length;%s++)%s=Math.imul(%s^%s.charCodeAt(%s),%s)>>>0;%s=(%s^%s)>>>0;", i, i, q, i, h, h, q, i, s.lit(m), v, v, h)
 	fmt.Fprintf(&js, "%s.style.cssText=\"position:absolute;left:0;top:0;visibility:hidden;pointer-events:none\";", host)
 	fmt.Fprintf(&js, "%s=%s.attachShadow?%s.attachShadow({mode:\"closed\"}):%s;", root, host, host, host)
 	fmt.Fprintf(&js, "(document.body||document.documentElement).appendChild(%s);", host)
@@ -199,13 +233,59 @@ func (is *Issuer) probeJS(nonce string) string {
 				a, mk, b2, mk, v, t, mk, v)
 			fmt.Fprintf(&js, "%s.appendChild(%s);%s.appendChild(%s);%s.appendChild(%s);", a, b2, a, t, root, a)
 			fmt.Fprintf(&js, "%s=(%s^Math.imul(%s,%s.offsetLeft-%s.offsetLeft))>>>0;%s.removeChild(%s);", v, v, s.lit(op.c), t, b2, root, a)
+		case 6:
+			fmt.Fprintf(&js, "%s=%s(\"position:absolute;width:\"+(8+(%s&15))+\"px;height:\"+(8+(%s>>>4&15))+\"px;transform:scale(\"+(1+(%s>>>8&3))+\") rotate(90deg)\");%s.appendChild(%s);%s=%s.getBoundingClientRect();",
+				a, mk, v, v, v, root, a, t, a)
+			fmt.Fprintf(&js, "%s=(%s+Math.imul(%s,Math.round(%s.width)<<8|Math.round(%s.height)))>>>0;%s.removeChild(%s);", v, v, s.lit(op.c), t, t, root, a)
 		}
 		if s.next(4) == 0 {
 			fmt.Fprintf(&js, "%s=Math.imul(%s^%s,%s)>>>0;", d, d, v, s.lit(s.u32()|1))
 		}
 	}
 	fmt.Fprintf(&js, "%s.parentNode.removeChild(%s);return %s;};", host, host, v)
+	decl, _ := is.cssProbe(nonce)
+	fmt.Fprintf(&js, "var __abc=function(){var %s=document.createElement(\"i\");%s.style.cssText=%s;return %s.style.cssText};", a, a, strconv.Quote(decl), a)
 	return js.String()
+}
+
+// cssProbe is a per-token declaration block written the way a person might
+// (odd case and spacing, a repeated four-value margin, hex and slash-alpha
+// colours) and the cssText a CSS engine serialises it to. A string-level
+// solver has to know CSSOM serialisation rules to answer.
+func (is *Issuer) cssProbe(nonce string) (decl, want string) {
+	b := is.probeStream("probe-css", nonce, 16)
+	m1, m2 := 1+int(b[0])%40, 41+int(b[1])%40
+	r, g, bl, alpha := int(b[2]), int(b[3]), int(b[4]), []int{25, 50, 75}[b[5]%3]
+	hr, hg, hb := int(b[6]), int(b[7]), int(b[8])
+	tx, ty, deg := 1+int(b[9])%99, 1+int(b[10])%99, 1+int(b[11])%359
+	z := 1 + int(b[12])%900
+	type d struct{ in, out string }
+	ds := []d{
+		{fmt.Sprintf("MARGIN:%dpx  %dpx %dpx %dpx", m1, m2, m1, m2), fmt.Sprintf("margin: %dpx %dpx;", m1, m2)},
+		{fmt.Sprintf("color: rgb(%d %d %d / %d%%)", r, g, bl, alpha), fmt.Sprintf("color: rgba(%d, %d, %d, %s);", r, g, bl, strconv.FormatFloat(float64(alpha)/100, 'f', -1, 64))},
+		{fmt.Sprintf("Background-Color:#%02X%02X%02X", hr, hg, hb), fmt.Sprintf("background-color: rgb(%d, %d, %d);", hr, hg, hb)},
+		{fmt.Sprintf("transform:translate(%dpx,%dpx)  rotate(%ddeg)", tx, ty, deg), fmt.Sprintf("transform: translate(%dpx, %dpx) rotate(%ddeg);", tx, ty, deg)},
+		{fmt.Sprintf("z-index:  %d", z), fmt.Sprintf("z-index: %d;", z)},
+	}
+	for i := len(ds) - 1; i > 0; i-- { // order varies per token
+		j := int(b[13+i%3]) % (i + 1)
+		ds[i], ds[j] = ds[j], ds[i]
+	}
+	ins, outs := make([]string, len(ds)), make([]string, len(ds))
+	for i, x := range ds {
+		ins[i], outs[i] = x.in, x.out
+	}
+	return strings.Join(ins, ";"), strings.Join(outs, " ")
+}
+
+// CSSAnswer is the cssText a real CSS engine gives the token's declarations.
+func (is *Issuer) CSSAnswer(tok string) string {
+	n, ok := is.tokenNonce(tok)
+	if !ok {
+		return ""
+	}
+	_, want := is.cssProbe(n)
+	return want
 }
 
 func (is *Issuer) tokenNonce(tok string) (string, bool) {
@@ -232,10 +312,11 @@ func (is *Issuer) ProbeJS(tok string) template.JS {
 	return template.JS(is.probeJS(n))
 }
 
-func (is *Issuer) ProbeAnswer(tok string) string {
+// ProbeAnswer is what the page's program returns for tok and the given signals.
+func (is *Issuer) ProbeAnswer(tok string, s Signals) string {
 	n, ok := is.tokenNonce(tok)
 	if !ok {
 		return ""
 	}
-	return strconv.FormatUint(uint64(is.probeAnswer(n, true)), 10)
+	return strconv.FormatUint(uint64(is.probeAnswer(n, true, s.BindString())), 10)
 }

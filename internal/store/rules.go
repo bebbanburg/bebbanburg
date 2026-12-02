@@ -73,6 +73,7 @@ type Rules struct {
 	Settings   Settings
 	Weights    map[string]int
 	Soft       map[string]bool // weights that alone may challenge but never deny
+	Shadow     map[string]bool // logged as "shadow:<code>", never scored
 	Deny       []Matcher
 	Automation []Matcher
 	Crawler    []Matcher
@@ -89,12 +90,26 @@ type Rules struct {
 	Loaded       time.Time
 }
 
-func (r *Rules) W(code string) int { return r.Weights[code] }
+// W is the weight a code adds to a score: 0 while the code is in shadow.
+func (r *Rules) W(code string) int {
+	if r.Shadow[code] {
+		return 0
+	}
+	return r.Weights[code]
+}
+
+// Judge is W for scorers that also log shadow codes: -1 marks one.
+func (r *Rules) Judge(code string) int {
+	if r.Shadow[code] {
+		return -1
+	}
+	return r.Weights[code]
+}
 
 func (s *Store) Rules() *Rules { return s.rules.Load() }
 
 func (s *Store) Reload(ctx context.Context) (*Rules, error) {
-	r := &Rules{Weights: map[string]int{}, Soft: map[string]bool{}, H2Families: map[string]ua.Family{}, Loaded: time.Now()}
+	r := &Rules{Weights: map[string]int{}, Soft: map[string]bool{}, Shadow: map[string]bool{}, H2Families: map[string]ua.Family{}, Loaded: time.Now()}
 
 	kv := map[string]string{}
 	if err := s.each(ctx, "SELECT key, value FROM settings", func(rs *sql.Rows) error {
@@ -113,15 +128,16 @@ func (s *Store) Reload(ctx context.Context) (*Rules, error) {
 	}
 	r.Settings = st
 
-	if err := s.each(ctx, "SELECT code, weight, soft FROM weights", func(rs *sql.Rows) error {
+	if err := s.each(ctx, "SELECT code, weight, soft, shadow FROM weights", func(rs *sql.Rows) error {
 		var k string
 		var w int
-		var soft bool
-		if err := rs.Scan(&k, &w, &soft); err != nil {
+		var soft, shadow bool
+		if err := rs.Scan(&k, &w, &soft, &shadow); err != nil {
 			return err
 		}
 		r.Weights[k] = w
 		r.Soft[k] = soft
+		r.Shadow[k] = shadow
 		return nil
 	}); err != nil {
 		return nil, err

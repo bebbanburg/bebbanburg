@@ -122,13 +122,16 @@ flowchart LR
   <tr>
     <td valign="top">
       <h3>🧩 The invisible check</h3>
-      Proof-of-work in a Web Worker, a per-request probe that only a real layout engine can
+      A PBKDF2 proof of work run natively through WebCrypto in a Web Worker (no WebAssembly,
+      no slowdown without JIT), a per-request probe that only a real layout engine can
       answer, and 82 checks scored on the server: automation (CDP, WebDriver, Playwright), patched
       browser APIs, and a User-Agent that lies about its engine, OS, fonts, hardware or CPU.
       The verify request's headers and client hints have to match what the page's own script saw,
       and one browser's signals replayed from many networks are noticed too. Each install serves
       its own copy of the script with its own payload keys, rotated daily, so a solver written
-      against the public source sends nothing the server reads.
+      against the public source sends nothing the server reads. At startup and at each daily
+      rotation the server sends a recorded real Chrome through the whole check and alerts if it
+      would not pass.
     </td>
     <td valign="top">
       <h3>🎨 Pixel truth</h3>
@@ -230,7 +233,7 @@ curl -X PUT --data enforce 127.0.0.1:9090/settings/mode  # enforce
 | `allowlist` | real-browser fingerprints, recorded or learned |
 
 The ones you will touch first: `mode`, `deny_at` (100), `clearance_hours` (24),
-`challenge_difficulty` (16), `rate_rps` and `rate_burst` (10 and 60), `honeypot_path`,
+`pow_cost` and `pow_range` (2000 and 160), `rate_rps` and `rate_burst` (10 and 60), `honeypot_path`,
 `robots_txt`, `site_name`, `deny_contact` (shown on block pages) and `alert_webhook`.
 
 </details>

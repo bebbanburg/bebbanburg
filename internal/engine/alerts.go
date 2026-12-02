@@ -15,17 +15,22 @@ type alerter struct {
 	snaps []map[string]int64
 	last  map[string]time.Time
 	post  func(url string, body []byte)
+
+	checked  bool
+	checkDay int64 // the script rotates daily; the self check follows it
 }
 
 func (e *Engine) RunAlerts(ctx context.Context) {
 	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	a := alerter{post: e.postAlert}
+	a.selfCheck(e, time.Now())
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
+			a.selfCheck(e, now)
 			a.tick(e, now)
 		}
 	}

@@ -1,7 +1,7 @@
 github.com/andybalholm/brotli v1.1.1 h1:PR2pgnyFznKEugtsUo0xLdDop5SKXd5Qf5ysW+7XdTA=
 github.com/andybalholm/brotli v1.1.1/go.mod h1:05ib4cKhjx3OQYUY22hTVd34Bc8upXjOLL2rKwwZBoA=
-github.com/bebbanburg/challenge v0.1.0 h1:F7p+ZD1U+b/KOeZGTmt1ZAZYZOolcM2f8DcKXMzXN0M=
-github.com/bebbanburg/challenge v0.1.0/go.mod h1:CuvBrEAw8EPSOks8GXd4YR8geQWHWOiGxMoeCZsetxQ=
+github.com/bebbanburg/challenge v0.2.0 h1:wi7aiks2T9LAwuBo0c118oosqDPesogci+bxPhLwBHY=
+github.com/bebbanburg/challenge v0.2.0/go.mod h1:CuvBrEAw8EPSOks8GXd4YR8geQWHWOiGxMoeCZsetxQ=
 github.com/bebbanburg/fingerprint v0.1.0 h1:2j3j/iJ3DiaLz3unq13zadFfHNeHcKvgAhOSIWZqc3c=
 github.com/bebbanburg/fingerprint v0.1.0/go.mod h1:eFmTOJxeP5EjQwkKiZ6Pmp69hmb4jNylglm7vO+ACrA=
 github.com/bebbanburg/ua v0.1.0 h1:5s4WnmtMyBai2nX5rYq30ww/e5WrPkZnjcahvSVUHUI=
