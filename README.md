@@ -60,7 +60,7 @@ favour **never bothering a real visitor** over blocking everything.
     <td align="center"><h2>5.1 M</h2>database rows in 33 tables</td>
     <td align="center"><h2>217</h2>feed sources</td>
     <td align="center"><h2>185 MB</h2>memory, everything loaded</td>
-    <td align="center"><h2>131</h2>tests across the repos, plus 7 fuzzers</td>
+    <td align="center"><h2>133</h2>tests across the repos, plus 7 fuzzers</td>
   </tr>
 </table>
 
@@ -171,9 +171,15 @@ which usually means a browser update tripped a check.
 ```sh
 go build -o bebbanburg ./cmd/bebbanburg
 cp bebbanburg.example.json bebbanburg.json         # point it at your upstream or a static folder
-./bebbanburg -config bebbanburg.json feeds update  # first download, about two minutes
+./bebbanburg -config bebbanburg.json feeds update  # first download, about a minute
 ./bebbanburg -config bebbanburg.json
 ```
+
+Feeds come from [intel](https://github.com/bebbanburg/intel): every public list already
+parsed, refreshed every six hours and signed, so an install downloads one verified bundle
+instead of fetching each source. Anything not in the bundle, including your own feeds, is
+fetched directly, and so is everything if the bundle is unreachable or more than three days
+old. Set `feeds_source` to `direct` to always fetch the sources yourself.
 
 bebbanburg starts in **observe** mode: it logs every decision and blocks nothing. Watch it
 for a day, then switch it on:
@@ -300,7 +306,7 @@ WantedBy=multi-user.target
 ## 🛠️ Development
 
 ```sh
-go test -race ./...                                  # 104 tests, including end-to-end TLS and HTTP/2
+go test -race ./...                                  # 106 tests, including end-to-end TLS and HTTP/2
 go test -fuzz FuzzDecodeForms ./internal/store       # one of 2 fuzz targets here
 ```
 
@@ -325,6 +331,7 @@ internal/...         ipset, iprep, asn, geo, bots, knownfp, allowlist, gpu,
 | [bebbanburg](https://github.com/bebbanburg/bebbanburg) | This one: the server, with everything included |
 | [challenge](https://github.com/bebbanburg/challenge) | The in-browser check in TypeScript, and the per-install renaming of its payload |
 | [fingerprint](https://github.com/bebbanburg/fingerprint) | JA4, JA3, HTTP/2 and TCP SYN fingerprinting, and the TLS-terminating listener |
+| [intel](https://github.com/bebbanburg/intel) | The published feed bundle, rebuilt every six hours by `feeds export` |
 | [ua](https://github.com/bebbanburg/ua) | User-agent parser built for bot detection, with header consistency checks |
 
 To work on several at once, clone them side by side and add a `go.work`:

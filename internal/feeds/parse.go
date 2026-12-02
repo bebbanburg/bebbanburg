@@ -11,10 +11,10 @@ import (
 )
 
 type Feed struct {
-	Name, Kind, Format, URL, Category, Param, Origin string
-	Score, RefreshHours                              int
-	Enabled                                          bool
-	LastSuccess, ETag, LastModified                  string
+	Name, Kind, Format, URL, Category, Param, Origin, License string
+	Score, RefreshHours                                       int
+	Enabled                                                   bool
+	LastSuccess, ETag, LastModified                           string
 }
 
 type ASNRange struct {
