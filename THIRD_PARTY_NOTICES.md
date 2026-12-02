@@ -19,8 +19,10 @@
 
 ## Data
 
-bebbanburg ships no third-party lists. Feeds are downloaded at runtime from their
-publishers; each source's license is recorded in the `feeds.license` column.
+bebbanburg ships no third-party lists. Feeds are downloaded at runtime, from the signed
+bundle [bebbanburg/intel](https://github.com/bebbanburg/intel) republishes or directly from
+their publishers; each source's license is recorded in the `feeds.license` column and in
+intel's SOURCES.md.
 Some (for example CC BY-SA sources) carry share-alike terms that apply if you
 redistribute data exported from them, such as `/export/blocklist.txt`.
 
