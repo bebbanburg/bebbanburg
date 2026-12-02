@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"time"
 
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 type VersionRange struct {

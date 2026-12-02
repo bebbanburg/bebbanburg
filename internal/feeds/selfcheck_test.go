@@ -9,7 +9,7 @@ import (
 
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
 	"github.com/bebbanburg/bebbanburg/internal/store"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 // Every recorded browser has to pass the checks built from the recordings

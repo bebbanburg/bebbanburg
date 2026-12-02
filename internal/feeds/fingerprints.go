@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/bebbanburg/bebbanburg/internal/fp"
+	"github.com/bebbanburg/fingerprint"
 )
 
 func familyOf(name string) string {
@@ -144,7 +144,7 @@ func SignatureFingerprint(b []byte) (Fingerprint, error) {
 	if err := yaml.Unmarshal(b, &s); err != nil {
 		return Fingerprint{}, err
 	}
-	var h fp.Hello
+	var h fingerprint.Hello
 	for _, c := range s.Signature.TLS.Ciphers {
 		if u, ok := anyU16(c, map[string]uint16{"GREASE": 0x0a0a}); ok {
 			h.Ciphers = append(h.Ciphers, u)
@@ -181,7 +181,7 @@ func SignatureFingerprint(b []byte) (Fingerprint, error) {
 	if len(h.Ciphers) == 0 || len(h.Extensions) == 0 {
 		return Fingerprint{}, errors.New("no client hello")
 	}
-	j := fp.Compute(h)
+	j := fingerprint.Compute(h)
 
 	var settings, prios, pseudo []string
 	wu := "00"

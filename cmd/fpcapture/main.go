@@ -24,14 +24,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bebbanburg/bebbanburg/internal/fp"
+	"github.com/bebbanburg/fingerprint"
 )
 
 type helloConn struct {
 	net.Conn
-	ja4  fp.JA4
+	ja4  fingerprint.JA4
 	sni  string
-	keys fp.KeyTells
+	keys fingerprint.KeyTells
 	raw  []byte // the stream up to the ClientHello
 	done bool
 }
@@ -48,9 +48,9 @@ type conn struct {
 	tc    *tls.Conn
 	hc    *helloConn
 	hs    bool
-	sn    *fp.Sniffer
+	sn    *fingerprint.Sniffer
 	mu    sync.Mutex
-	h     *fp.HTTPFingerprint
+	h     *fingerprint.HTTP
 	cs    tls.ConnectionState
 	fetch []string // header order of the latest /f request
 }
@@ -101,7 +101,7 @@ func (l listener) Accept() (net.Conn, error) {
 	}
 	hc := &helloConn{Conn: raw}
 	c := &conn{tc: tls.Server(hc, l.cfg), hc: hc}
-	c.sn = &fp.Sniffer{FollowPath: "/f", OnFollow: func(order []string) {
+	c.sn = &fingerprint.Sniffer{FollowPath: "/f", OnFollow: func(order []string) {
 		c.mu.Lock()
 		c.fetch = order
 		c.mu.Unlock()
@@ -150,9 +150,9 @@ func main() {
 	cfg := &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}}
 	cfg.GetConfigForClient = func(h *tls.ClientHelloInfo) (*tls.Config, error) {
 		if hc, ok := h.Conn.(*helloConn); ok {
-			hc.ja4 = fp.Compute(fp.HelloFromInfo(h))
+			hc.ja4 = fingerprint.Compute(fingerprint.HelloFromInfo(h))
 			hc.sni = h.ServerName
-			hc.keys, _ = fp.ParseKeyTells(fp.ClientHelloMsg(hc.raw))
+			hc.keys, _ = fingerprint.ParseKeyTells(fingerprint.ClientHelloMsg(hc.raw))
 			hc.raw, hc.done = nil, true
 		}
 		return nil, nil

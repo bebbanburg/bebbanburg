@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bebbanburg/bebbanburg/internal/fp"
+	"github.com/bebbanburg/fingerprint"
 )
 
 func TestParseJA4DB(t *testing.T) {
@@ -245,7 +245,7 @@ func TestPublishedSeedsConsistent(t *testing.T) {
 		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			t.Fatal(err)
 		}
-		if full, _, err := fp.FromRaw(r.JA4R); err != nil || full != r.JA4 {
+		if full, _, err := fingerprint.FromRaw(r.JA4R); err != nil || full != r.JA4 {
 			t.Errorf("%s: JA4_r gives %s, row says %s (%v)", r.Label, full, r.JA4, err)
 		}
 	}

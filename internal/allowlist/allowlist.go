@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 // H2 is "" for HTTP/1.1.

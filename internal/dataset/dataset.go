@@ -11,7 +11,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/geo"
 	"github.com/bebbanburg/bebbanburg/internal/iprep"
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
-	"github.com/bebbanburg/bebbanburg/internal/tcpfp"
+	"github.com/bebbanburg/fingerprint/tcp"
 )
 
 type Data struct {
@@ -19,7 +19,7 @@ type Data struct {
 	ASN     *asn.Index
 	Bots    *bots.Matcher
 	Known   *knownfp.Index
-	TCP     *tcpfp.Index
+	TCP     *tcp.Index
 	Geo     *geo.Index
 	Version int64
 	Loaded  time.Time
@@ -45,7 +45,7 @@ func Load(ctx context.Context, db *sql.DB, botCache int) (*Data, error) {
 	if d.Known, err = knownfp.Load(ctx, db); err != nil {
 		return nil, err
 	}
-	if d.TCP, err = tcpfp.Load(ctx, db); err != nil {
+	if d.TCP, err = loadTCP(ctx, db); err != nil {
 		return nil, err
 	}
 	if d.Geo, err = geo.Load(ctx, db); err != nil {
@@ -71,4 +71,21 @@ func (d *Data) Summary() map[string]any {
 		"loaded":             d.Loaded,
 		"load_ms":            d.Took.Milliseconds(),
 	}
+}
+
+func loadTCP(ctx context.Context, db *sql.DB) (*tcp.Index, error) {
+	rs, err := db.QueryContext(ctx, "SELECT engine, sig, label, os, tool, specific FROM tcp_signatures")
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var sigs []tcp.Signature
+	for rs.Next() {
+		var s tcp.Signature
+		if err := rs.Scan(&s.Engine, &s.Sig, &s.Label, &s.OS, &s.Tool, &s.Specific); err != nil {
+			return nil, err
+		}
+		sigs = append(sigs, s)
+	}
+	return tcp.NewIndex(sigs), rs.Err()
 }

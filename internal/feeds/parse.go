@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/bebbanburg/bebbanburg/internal/ipset"
-	"github.com/bebbanburg/bebbanburg/internal/tcpfp"
+	"github.com/bebbanburg/fingerprint/tcp"
 )
 
 type Feed struct {
@@ -50,7 +50,7 @@ type Result struct {
 	Bots         []Bot
 	BotFeeds     []Feed
 	Fingerprints []Fingerprint
-	TCPSigs      []tcpfp.Signature
+	TCPSigs      []tcp.Signature
 	ChildRanges  map[string][]ipset.Range
 	Traps        []Trap
 	Geo          []GeoRange

@@ -13,7 +13,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/gpu"
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
 	"github.com/bebbanburg/bebbanburg/internal/store"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 func (e *Engine) bind(f facts) string { return e.Iss.Binding(f.ip, f.ja4, f.h2, f.uaRaw) }
@@ -239,7 +239,7 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 const acceptCH = "Sec-CH-UA-Full-Version-List, Sec-CH-UA-Platform-Version, Sec-CH-UA-Arch, Sec-CH-UA-Bitness"
 
 // The verify request is the page's own fetch(), so a browser always sends it
-// the same way. Its header order is only known on HTTP/2 (netx follows it).
+// the same way. Its header order is only known on HTTP/2 (the listener follows it).
 func (e *Engine) verifyRequest(r *http.Request, f facts) []string {
 	var out []string
 	if ua.SendsFetchMetadata(f.ua) {

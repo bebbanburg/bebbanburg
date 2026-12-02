@@ -158,7 +158,7 @@ func (e *Engine) probed(r *http.Request, f facts, s store.Settings) {
 	}
 }
 
-// AdmitConn is the netx.Listener.Admit hook, called before any TLS work.
+// AdmitConn is the listener.Listener.Admit hook, called before any TLS work.
 func (e *Engine) AdmitConn(ip netip.Addr, open int) bool {
 	rules := e.Store.Rules()
 	s := rules.Settings

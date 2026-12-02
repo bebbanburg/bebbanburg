@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 // Scrapers rotate UA strings while their TLS, HTTP/2 and TCP fingerprints stay the same.

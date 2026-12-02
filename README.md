@@ -298,26 +298,36 @@ WantedBy=multi-user.target
 ## 🛠️ Development
 
 ```sh
-go test -race ./...                       # 103 tests, including end-to-end TLS and HTTP/2
-go test -fuzz FuzzSniffer ./internal/fp   # one of 5 fuzz targets
+go test -race ./...                                  # 103 tests, including end-to-end TLS and HTTP/2
+go test -fuzz FuzzDecodeForms ./internal/store       # one of 2 fuzz targets here
 ```
 
 Browser checks are regression-tested with submissions captured from real Chrome and
-Firefox, and the challenge JavaScript runs under Node in the tests. The User-Agent
-parser is checked against 385 labeled user agents from Matomo's device-detector
-(`go run ./tools/uacorpus` rebuilds them).
+Firefox, and the challenge JavaScript runs under Node in the tests.
 
 ```
-cmd/bebbanburg          server and feeds command
+cmd/bebbanburg       server and feeds command
 cmd/fpcapture        capture server for tools/recorder
 internal/engine      request pipeline, challenge endpoints, admin API
 internal/challenge   challenge page, tokens, clearance, browser checks
-internal/fp          JA4, JA3 and the HTTP/2 sniffer
-internal/netx        TLS-terminating listener
 internal/feeds       feed download and parsers
 internal/store       schema, rules and settings
 internal/...         ipset, iprep, asn, geo, bots, knownfp, allowlist, gpu,
-                     tcpfp, ratelimit, cache, static, ua
+                     ratelimit, cache, static
+```
+
+## 🏰 The Bebbanburg repos
+
+| Repo | What it is |
+|---|---|
+| [bebbanburg](https://github.com/bebbanburg/bebbanburg) | This one: the server, with everything included |
+| [fingerprint](https://github.com/bebbanburg/fingerprint) | JA4, JA3, HTTP/2 and TCP SYN fingerprinting, and the TLS-terminating listener |
+| [ua](https://github.com/bebbanburg/ua) | User-agent parser built for bot detection, with header consistency checks |
+
+To work on several at once, clone them side by side and add a `go.work`:
+
+```sh
+go work init ./bebbanburg ./fingerprint ./ua
 ```
 
 ## 📄 License

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 // Rejects the corrupted rows reported in FoxIO-LLC/ja4#286, whose b section

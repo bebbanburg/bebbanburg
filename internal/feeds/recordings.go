@@ -7,7 +7,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/bebbanburg/bebbanburg/internal/fp"
+	"github.com/bebbanburg/fingerprint"
 )
 
 func parseRecordings(_ Env, _ Feed, body []byte) (Result, error) {
@@ -40,7 +40,7 @@ func parseRecordings(_ Env, _ Feed, body []byte) (Result, error) {
 			continue
 		}
 		if r.JA4R != "" { // recompute with the current stable rule
-			if full, stable, err := fp.FromRaw(r.JA4R); err == nil && full == r.JA4 {
+			if full, stable, err := fingerprint.FromRaw(r.JA4R); err == nil && full == r.JA4 {
 				r.JA4Stable = stable
 			}
 		}
@@ -49,7 +49,7 @@ func parseRecordings(_ Env, _ Feed, body []byte) (Result, error) {
 			note = "recorded: " + r.Label
 		}
 		res.Fingerprints = append(res.Fingerprints, Fingerprint{
-			JA4: r.JA4, JA4Stable: r.JA4Stable, JA3: r.JA3, H2: fp.NormalizeAkamai(r.H2), Client: r.Label, Family: r.Family,
+			JA4: r.JA4, JA4Stable: r.JA4Stable, JA3: r.JA3, H2: fingerprint.NormalizeAkamai(r.H2), Client: r.Label, Family: r.Family,
 			Kind: r.Kind, UserAgent: r.UA, Note: note, Allow: r.Allow && r.Kind == "browser",
 			HeaderOrder: r.HeaderOrder, FetchOrder: r.FetchOrder, HeadersPrio: r.HeadersPrio,
 		})

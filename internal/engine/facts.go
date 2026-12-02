@@ -6,14 +6,14 @@ import (
 	"sync/atomic"
 
 	"github.com/bebbanburg/bebbanburg/internal/asn"
-	"github.com/bebbanburg/bebbanburg/internal/netx"
-	"github.com/bebbanburg/bebbanburg/internal/tcpfp"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/fingerprint/listener"
+	"github.com/bebbanburg/fingerprint/tcp"
+	"github.com/bebbanburg/ua"
 )
 
 type facts struct {
 	ip     netip.Addr
-	tls    *netx.TLSInfo
+	tls    *listener.TLSInfo
 	http   *httpFP
 	ua     ua.Info
 	uaRaw  string
@@ -21,8 +21,8 @@ type facts struct {
 	h2     string
 	asn    asn.Info
 	family ua.Family
-	st     *netx.State
-	tcp    *tcpfp.Match
+	st     *listener.State
+	tcp    *tcp.Match
 	cc     string
 }
 
@@ -41,7 +41,7 @@ func (e *Engine) gather(r *http.Request) facts {
 		f.uaRaw = f.uaRaw[:maxUA]
 	}
 	f.ua = ua.Parse(f.uaRaw)
-	if st := netx.FromContext(r.Context()); st != nil {
+	if st := listener.FromContext(r.Context()); st != nil {
 		f.st = st
 		f.ip = st.Remote.Addr()
 		f.tls = st.TLS()
@@ -109,4 +109,4 @@ func (e *Engine) warnPrivate(ip netip.Addr) {
 }
 
 // IPv6 clients are keyed by /64: one subscriber can rotate through a whole /64.
-func clientKey(ip netip.Addr) string { return netx.ClientKey(ip) }
+func clientKey(ip netip.Addr) string { return listener.ClientKey(ip) }

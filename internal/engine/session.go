@@ -103,7 +103,7 @@ func isPageView(r *http.Request, status int, ctype string) bool {
 // The beacon script POSTs to BeaconPath without ".js".
 const BeaconPath = "/.bebbanburg/b.js"
 
-// VerifyPath receives the challenge page's fetch(); give it to netx.Listener.FollowPath.
+// VerifyPath receives the challenge page's fetch(); give it to listener.Listener.FollowPath.
 const VerifyPath = "/.bebbanburg/verify"
 
 // keepalive lets the request outlive a page the user leaves at once.

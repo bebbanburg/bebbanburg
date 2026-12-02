@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bebbanburg/bebbanburg/internal/fp"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/fingerprint"
+	"github.com/bebbanburg/ua"
 )
 
 // Scraper authors test impersonation on public checkers, so UA labels are
@@ -51,14 +51,14 @@ func parsePeetTar(_ Env, f Feed, body []byte) (Result, error) {
 		if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&c); err != nil {
 			continue
 		}
-		full, stable, err := fp.FromRaw(c.TLS.JA4R)
+		full, stable, err := fingerprint.FromRaw(c.TLS.JA4R)
 		if err != nil || !ValidJA4(full) {
 			continue
 		}
 		files++
 		h2 := ""
 		if c.HTTP2 != nil {
-			h2 = fp.NormalizeAkamai(c.HTTP2.Akamai)
+			h2 = fingerprint.NormalizeAkamai(c.HTTP2.Akamai)
 		}
 		k := stable + "|" + h2
 		a := all[k]

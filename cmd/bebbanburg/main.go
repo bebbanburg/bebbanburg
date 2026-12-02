@@ -22,8 +22,8 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/feeds"
 	"github.com/bebbanburg/bebbanburg/internal/goodbots"
 	"github.com/bebbanburg/bebbanburg/internal/gpu"
-	"github.com/bebbanburg/bebbanburg/internal/netx"
 	"github.com/bebbanburg/bebbanburg/internal/store"
+	"github.com/bebbanburg/fingerprint/listener"
 )
 
 func main() {
@@ -122,18 +122,18 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	lc := net.ListenConfig{Control: netx.ListenControl} // TCP_SAVE_SYN on Linux
+	lc := net.ListenConfig{Control: listener.ListenControl} // TCP_SAVE_SYN on Linux
 	ln, err := lc.Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
 		return err
 	}
 	var protos http.Protocols
 	protos.SetHTTP1(true)
-	protos.SetUnencryptedHTTP2(true) // TLS is terminated by netx; h2 arrives decrypted
+	protos.SetUnencryptedHTTP2(true) // TLS is terminated by the fingerprint listener; h2 arrives decrypted
 	srv := &http.Server{
 		Handler:           eng,
 		Protocols:         &protos,
-		ConnContext:       netx.WithState,
+		ConnContext:       listener.WithState,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute, // whole request incl. body (per stream on h2)
 		IdleTimeout:       120 * time.Second,
@@ -141,7 +141,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
 	servers := []*http.Server{srv}
-	nl := netx.NewListener(ln, tlsCfg)
+	nl := listener.New(ln, tlsCfg)
 	nl.Admit = eng.AdmitConn
 	nl.FollowPath = engine.VerifyPath
 	go rotateTicketKeys(ctx, nl, secret)

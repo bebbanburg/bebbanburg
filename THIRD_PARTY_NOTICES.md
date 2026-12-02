@@ -3,7 +3,7 @@
 ## Code and methods
 
 - **JA4** (TLS client fingerprint), specification by FoxIO, BSD 3-Clause.
-  Implemented from the spec in `internal/fp`.
+  Implemented from the spec in [fingerprint](https://github.com/bebbanburg/fingerprint).
 - **JA4T** (TCP fingerprint), part of JA4+, covered by the
   [FoxIO License 1.1](https://github.com/FoxIO-LLC/ja4/blob/main/License%20FAQ.md),
   which permits non-commercial use. If you run bebbanburg commercially, set
@@ -29,8 +29,3 @@ libraries (see `tools/recorder`). `seeds/published.jsonl` holds Safari
 fingerprints compiled from public captures (tls.peet.ws captures published in
 open-source projects, the FoxIO JA4+ mapping, Scrapfly's JA4 statistics); each
 row names its sources.
-
-`internal/ua/testdata/matomo.jsonl` is test data and is not built into bebbanburg:
-user agents and their labels selected by `tools/uacorpus` from the fixtures of
-[Matomo device-detector](https://github.com/matomo-org/device-detector) 6.5.2,
-LGPL-3.0-or-later; the license text is in `internal/ua/testdata/LICENSE.matomo`.

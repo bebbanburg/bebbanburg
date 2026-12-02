@@ -16,7 +16,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/bots"
 	"github.com/bebbanburg/bebbanburg/internal/iprep"
 	"github.com/bebbanburg/bebbanburg/internal/store"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/ua"
 )
 
 // Bind the admin API to localhost: without a token it is unauthenticated.

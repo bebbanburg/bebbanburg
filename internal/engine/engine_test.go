@@ -30,8 +30,8 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/engine"
 	"github.com/bebbanburg/bebbanburg/internal/goodbots"
 	"github.com/bebbanburg/bebbanburg/internal/gpu"
-	"github.com/bebbanburg/bebbanburg/internal/netx"
 	"github.com/bebbanburg/bebbanburg/internal/store"
+	"github.com/bebbanburg/fingerprint/listener"
 )
 
 const firefoxUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
@@ -89,8 +89,8 @@ func newHarness(t *testing.T) *harness {
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: h.eng, Protocols: &protos, ConnContext: netx.WithState, ReadHeaderTimeout: 5 * time.Second}
-	nl := netx.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{testCert(t)}})
+	srv := &http.Server{Handler: h.eng, Protocols: &protos, ConnContext: listener.WithState, ReadHeaderTimeout: 5 * time.Second}
+	nl := listener.New(ln, &tls.Config{Certificates: []tls.Certificate{testCert(t)}})
 	nl.FollowPath = engine.VerifyPath
 	go srv.Serve(nl)
 	t.Cleanup(func() { srv.Close() })

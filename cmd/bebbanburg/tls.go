@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/bebbanburg/bebbanburg/internal/netx"
+	"github.com/bebbanburg/fingerprint/listener"
 )
 
 func tlsConfig(cfg *Config) (*tls.Config, http.Handler, error) {
@@ -78,7 +78,7 @@ func loadSecret(path string) ([]byte, error) {
 
 // Keys derive from the persistent secret, so resumption survives restarts.
 // Yesterday's key still decrypts; the stable JA4 ignores the PSK extension.
-func rotateTicketKeys(ctx context.Context, l *netx.Listener, secret []byte) {
+func rotateTicketKeys(ctx context.Context, l *listener.Listener, secret []byte) {
 	key := func(day int64) [32]byte {
 		m := hmac.New(sha256.New, secret)
 		fmt.Fprintf(m, "tls-ticket\x00%d", day)

@@ -17,8 +17,8 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/iprep"
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
 	"github.com/bebbanburg/bebbanburg/internal/store"
-	"github.com/bebbanburg/bebbanburg/internal/tcpfp"
-	"github.com/bebbanburg/bebbanburg/internal/ua"
+	"github.com/bebbanburg/fingerprint/tcp"
+	"github.com/bebbanburg/ua"
 )
 
 type evaluation struct {
@@ -507,7 +507,7 @@ func (v *evaluation) tcp() {
 			v.add("ja4t-known-tool")
 		}
 	}
-	if uaOS := tcpfp.OSFamily(v.f.ua.OS); f.tcp.OS != "" && f.tcp.OS != "other" && uaOS != "" && uaOS != "other" && f.tcp.OS != uaOS {
+	if uaOS := tcp.OSFamily(v.f.ua.OS); f.tcp.OS != "" && f.tcp.OS != "other" && uaOS != "" && uaOS != "other" && f.tcp.OS != uaOS {
 		v.add("tcp-os-mismatch")
 	}
 }
