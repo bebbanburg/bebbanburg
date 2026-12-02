@@ -9,10 +9,12 @@ import (
 // hold an address, instead of one search per set.
 // IPv4, the bulk, is kept as segment starts only (a start with tag 0 opens a
 // gap) with 2-byte tags: 6 bytes a boundary, about what the separate lists took.
+// A 256 KB table of where each /16 begins narrows a search to that /16.
 type Tagged struct {
 	starts []uint32
 	tag16  []uint16
 	tag32  []uint32 // instead of tag16 past 65535 distinct combinations
+	jump   []uint32 // jump[h]: index of the first start at or after h<<16
 	v6     []tseg6
 	tags   [][]uint16
 
@@ -89,6 +91,16 @@ func NewTagged(sets []*Set) *Tagged {
 		t.tag32 = append(t.tag32, 0)
 	}
 	t.starts, t.v6 = slices.Clone(t.starts), slices.Clone(t.v6)
+	if len(t.starts) > 0 {
+		t.jump = make([]uint32, 1<<16+1)
+		i := 0
+		for h := range t.jump {
+			for i < len(t.starts) && uint64(t.starts[i]) < uint64(h)<<16 {
+				i++
+			}
+			t.jump[h] = uint32(i)
+		}
+	}
 	if len(t.tags) < narrowTags {
 		t.tag16 = make([]uint16, len(t.tag32))
 		for i, x := range t.tag32 {
@@ -158,13 +170,20 @@ func (t *Tagged) Lookup(u U128) []uint16 {
 		return nil
 	}
 	if isV4(u) {
+		if len(t.starts) == 0 {
+			return nil
+		}
 		v := uint32(u.Lo)
-		i, _ := slices.BinarySearchFunc(t.starts, v, func(s, x uint32) int {
-			if x < s {
-				return 1
+		// i ends as the number of starts <= v; the segment holding v is i-1.
+		i, j := t.jump[v>>16], t.jump[v>>16+1]
+		for i < j {
+			m := i + (j-i)/2
+			if t.starts[m] <= v {
+				i = m + 1
+			} else {
+				j = m
 			}
-			return -1
-		})
+		}
 		if i == 0 {
 			return nil
 		}

@@ -47,7 +47,10 @@ func TestTaggedMatchesPerSet(t *testing.T) {
 	sets := randSets(rng, 40)
 	edge := func(s string) *Set {
 		var b Builder
-		r, _ := Parse(s)
+		r, ok := Parse(s)
+		if !ok {
+			t.Fatalf("bad edge case %q", s)
+		}
 		b.Add(r)
 		return b.Build()
 	}
@@ -58,6 +61,9 @@ func TestTaggedMatchesPerSet(t *testing.T) {
 		edge("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ff00/120"),
 		edge("255.255.255.0/24"),
 		edge("0.0.0.0/8"),
+		edge("10.5.255.200-10.7.0.10"),      // crosses /16 blocks, unaligned
+		edge("172.16.0.0-172.16.255.255"),   // exactly one /16
+		edge("192.168.255.255-192.169.0.0"), // two addresses either side of a /16 edge
 		nil,
 		&Set{},
 	)
@@ -82,7 +88,13 @@ func TestTaggedMatchesPerSet(t *testing.T) {
 		}
 	}
 	probes = append(probes, U128{}, U128{^uint64(0), ^uint64(0)}, v4Lo, v4Up)
+	for h := range 1 << 16 {
+		// first and last address of every /16, where the jump table splits the search
+		probes = append(probes, U128{0, v4Mark | uint64(h)<<16}, U128{0, v4Mark | uint64(h)<<16 | 0xffff})
+	}
 	for range 200000 {
+		v := rng.Uint32()
+		probes = append(probes, FromAddr(netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})))
 		probes = append(probes, FromAddr(netip.AddrFrom4([4]byte{10, byte(rng.IntN(5)), byte(rng.IntN(256)), byte(rng.IntN(256))})))
 		probes = append(probes, U128{rng.Uint64(), rng.Uint64()})
 	}
