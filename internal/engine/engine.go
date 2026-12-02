@@ -43,9 +43,11 @@ type Engine struct {
 	Allow *allowlist.Store
 	DNS   *goodbots.Verifier
 	Iss   *challenge.Issuer
-	Feeds *feeds.Runner
-	Next  http.Handler
-	Log   *slog.Logger
+	// Nil serves the challenge script with plain key names.
+	Scripts *challenge.Scripts
+	Feeds   *feeds.Runner
+	Next    http.Handler
+	Log     *slog.Logger
 
 	data atomic.Pointer[dataset.Data]
 
@@ -158,4 +160,13 @@ func (e *Engine) PenaltyCount() int {
 		return p.Count()
 	}
 	return 0
+}
+
+var plainScripts = challenge.NewScripts(nil)
+
+func (e *Engine) scripts() *challenge.Scripts {
+	if e.Scripts == nil {
+		return plainScripts
+	}
+	return e.Scripts
 }

@@ -126,7 +126,9 @@ flowchart LR
       answer, and 82 checks scored on the server: automation (CDP, WebDriver, Playwright), patched
       browser APIs, and a User-Agent that lies about its engine, OS, fonts, hardware or CPU.
       The verify request's headers and client hints have to match what the page's own script saw,
-      and one browser's signals replayed from many networks are noticed too.
+      and one browser's signals replayed from many networks are noticed too. Each install serves
+      its own copy of the script with its own payload keys, rotated daily, so a solver written
+      against the public source sends nothing the server reads.
     </td>
     <td valign="top">
       <h3>🎨 Pixel truth</h3>
@@ -303,7 +305,7 @@ go test -fuzz FuzzDecodeForms ./internal/store       # one of 2 fuzz targets her
 ```
 
 Browser checks are regression-tested with submissions captured from real Chrome and
-Firefox, and the challenge JavaScript runs under Node in the tests.
+Firefox. The challenge script itself is tested in headless Chrome in its own repo.
 
 ```
 cmd/bebbanburg       server and feeds command
@@ -321,13 +323,14 @@ internal/...         ipset, iprep, asn, geo, bots, knownfp, allowlist, gpu,
 | Repo | What it is |
 |---|---|
 | [bebbanburg](https://github.com/bebbanburg/bebbanburg) | This one: the server, with everything included |
+| [challenge](https://github.com/bebbanburg/challenge) | The in-browser check in TypeScript, and the per-install renaming of its payload |
 | [fingerprint](https://github.com/bebbanburg/fingerprint) | JA4, JA3, HTTP/2 and TCP SYN fingerprinting, and the TLS-terminating listener |
 | [ua](https://github.com/bebbanburg/ua) | User-agent parser built for bot detection, with header consistency checks |
 
 To work on several at once, clone them side by side and add a `go.work`:
 
 ```sh
-go work init ./bebbanburg ./fingerprint ./ua
+go work init ./bebbanburg ./challenge ./fingerprint ./ua
 ```
 
 ## 📄 License

@@ -92,7 +92,11 @@ func run(cfgPath string, log *slog.Logger) error {
 		return err
 	}
 	runner := &feeds.Runner{DB: st.DB, Fetch: feeds.NewFetcher(), Log: log}
-	eng = &engine.Engine{Store: st, Allow: al, DNS: goodbots.New(), Iss: iss, Feeds: runner, Next: next, Log: log,
+	scripts := challenge.NewScripts(secret)
+	if _, err := scripts.Script(); err != nil {
+		return err
+	}
+	eng = &engine.Engine{Store: st, Allow: al, DNS: goodbots.New(), Iss: iss, Scripts: scripts, Feeds: runner, Next: next, Log: log,
 		BeaconEnforce: cfg.StaticDir != "" || cfg.Beacon, GPU: gpu.NewStore(st.DB)}
 	if err := eng.GPU.Reload(ctx, st.Rules().Settings.GPUMinSources); err != nil {
 		return err

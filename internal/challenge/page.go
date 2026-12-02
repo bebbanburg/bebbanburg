@@ -10,9 +10,6 @@ import (
 //go:embed page.html
 var pageHTML string
 
-//go:embed page.js
-var pageJS string
-
 var pageTmpl = template.Must(template.New("c").Parse(pageHTML))
 
 type PageData struct {
@@ -24,10 +21,7 @@ type PageData struct {
 	Script     template.JS
 }
 
-func Render(w io.Writer, d PageData) error {
-	d.Script = template.JS(pageJS)
-	return pageTmpl.Execute(w, d)
-}
+func Render(w io.Writer, d PageData) error { return pageTmpl.Execute(w, d) }
 
 //go:embed blocked.html
 var blockedHTML string

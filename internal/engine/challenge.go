@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"html/template"
 	"io"
 	"net/http"
 	"slices"
@@ -48,7 +49,12 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 	if r.Method == http.MethodHead {
 		return
 	}
-	if err := challenge.Render(w, challenge.PageData{Token: tok, Difficulty: diff, SiteName: rules.Settings.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath}); err != nil {
+	js, err := e.scripts().Script()
+	if err != nil {
+		e.Log.Error("challenge script", "err", err)
+		return
+	}
+	if err := challenge.Render(w, challenge.PageData{Token: tok, Difficulty: diff, SiteName: rules.Settings.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath, Script: template.JS(js)}); err != nil {
 		e.Log.Error("render challenge", "err", err)
 	}
 }
@@ -92,8 +98,20 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		writeJSON(http.StatusTooManyRequests, map[string]any{"ok": false})
 		return
 	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		writeJSON(http.StatusBadRequest, map[string]any{"ok": false})
+		return
+	}
+	plain, ok := e.scripts().Decode(body)
+	if !ok {
+		// A tab left open past rotation, or a submission written against the public source.
+		e.record(r, f, Decision{Action: Fail, Reasons: []string{"stale-script"}}, rules)
+		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "retry": true})
+		return
+	}
 	var sub challenge.Submission
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&sub); err != nil {
+	if err := json.Unmarshal(plain, &sub); err != nil {
 		writeJSON(http.StatusBadRequest, map[string]any{"ok": false})
 		return
 	}
