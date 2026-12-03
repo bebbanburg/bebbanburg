@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
@@ -60,6 +61,11 @@ type Settings struct {
 	MaxConnsPerClient      int
 	ChallengeBitsPer       int
 	ChallengeExtraBitsMax  int
+	ChallengeFailBits      int
+	ChallengeReissuePerBit int
+	ChallengeAdaptHalfLife time.Duration
+	ChallengeSurgePerMin   int
+	ConfigVersionsKeep     int
 	ClearanceBorderlineMin int
 	HoneypotPath           string
 	BeaconMissMax          int
@@ -159,6 +165,11 @@ func parseSettings(kv map[string]string) (Settings, error) {
 		MaxConnsPerClient:      num("max_conns_per_client"),
 		ChallengeBitsPer:       num("challenge_bits_per"),
 		ChallengeExtraBitsMax:  num("challenge_extra_bits_max"),
+		ChallengeFailBits:      num("challenge_fail_bits"),
+		ChallengeReissuePerBit: num("challenge_reissue_per_bit"),
+		ChallengeAdaptHalfLife: time.Duration(num("challenge_adapt_halflife_minutes")) * time.Minute,
+		ChallengeSurgePerMin:   num("challenge_surge_per_minute"),
+		ConfigVersionsKeep:     num("config_versions_keep"),
 		ClearanceBorderlineMin: num("clearance_borderline_minutes"),
 		HoneypotPath:           str("honeypot_path"),
 		BeaconMissMax:          num("beacon_miss_max"),
@@ -198,6 +209,18 @@ func parseSettings(kv map[string]string) (Settings, error) {
 	} else if worst := int64(st.PowCost) * int64(st.PowRange+st.PowRange/4) << st.ChallengeExtraBitsMax; worst > maxPowIterations {
 		errs = append(errs, fmt.Sprintf("pow_cost x pow_range too large: a page at the top escalation may need %d PBKDF2 iterations, at most %d", worst, maxPowIterations))
 	}
+	if st.ChallengeFailBits < 0 || st.ChallengeFailBits > 4 {
+		errs = append(errs, "challenge_fail_bits must be 0..4")
+	}
+	if st.ChallengeReissuePerBit < 0 || st.ChallengeSurgePerMin < 0 {
+		errs = append(errs, "challenge_reissue_per_bit and challenge_surge_per_minute must be >= 0")
+	}
+	if st.ChallengeAdaptHalfLife < time.Minute || st.ChallengeAdaptHalfLife > 24*time.Hour {
+		errs = append(errs, "challenge_adapt_halflife_minutes must be 1..1440")
+	}
+	if st.ConfigVersionsKeep < 1 || st.ConfigVersionsKeep > 100000 {
+		errs = append(errs, "config_versions_keep must be 1..100000")
+	}
 	if st.BindV4 < 0 || st.BindV4 > 32 || st.BindV6 < 0 || st.BindV6 > 128 {
 		errs = append(errs, "bind_v4_bits/bind_v6_bits out of range")
 	}
@@ -214,38 +237,15 @@ func parseSettings(kv map[string]string) (Settings, error) {
 }
 
 func (s *Store) SetSetting(ctx context.Context, key, value string) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, "UPDATE settings SET value = ? WHERE key = ?", value, key)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("unknown setting %q", key)
-	}
-	kv := map[string]string{}
-	rs, err := tx.QueryContext(ctx, "SELECT key, value FROM settings")
-	if err != nil {
-		return err
-	}
-	for rs.Next() {
-		var k, v string
-		if err := rs.Scan(&k, &v); err != nil {
-			rs.Close()
+	_, err := s.Edit(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE settings SET value = ? WHERE key = ?", value, key)
+		if err != nil {
 			return err
 		}
-		kv[k] = v
-	}
-	rs.Close()
-	if _, err := parseSettings(kv); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	_, err = s.Reload(ctx)
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("unknown setting %q", key)
+		}
+		return nil
+	})
 	return err
 }

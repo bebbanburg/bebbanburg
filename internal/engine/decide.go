@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -17,6 +19,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/goodbots"
 	"github.com/bebbanburg/bebbanburg/internal/iprep"
 	"github.com/bebbanburg/bebbanburg/internal/knownfp"
+	"github.com/bebbanburg/bebbanburg/internal/rulex"
 	"github.com/bebbanburg/bebbanburg/internal/store"
 	"github.com/bebbanburg/bebbanburg/internal/webbotauth"
 	"github.com/bebbanburg/fingerprint/tcp"
@@ -24,6 +27,7 @@ import (
 )
 
 type evaluation struct {
+	ctx   context.Context
 	e     *Engine
 	r     *http.Request
 	rules *store.Rules
@@ -39,10 +43,11 @@ type evaluation struct {
 	trusted    bool
 	match      allowlist.Match
 	scoreCodes []string
+	env        *rulex.Env
 }
 
 func (e *Engine) decide(ctx context.Context, r *http.Request, rules *store.Rules, f *facts) Decision {
-	v := &evaluation{e: e, r: r, rules: rules, s: rules.Settings, f: f, data: e.Data()}
+	v := &evaluation{ctx: ctx, e: e, r: r, rules: rules, s: rules.Settings, f: f, data: e.Data()}
 	if v.gate() {
 		return v.d
 	}
@@ -172,6 +177,9 @@ func (v *evaluation) gate() bool {
 	if !e.lim.Load().Allow(rlKey) {
 		return v.end(RateLimit, "rate-limit")
 	}
+	if v.rates() {
+		return true
+	}
 	if cr, ok := v.rules.Countries[f.cc]; ok && f.cc != "" {
 		if cr.Action == "deny" {
 			return v.end(Deny, "geo-deny:"+f.cc)
@@ -210,11 +218,113 @@ func (v *evaluation) identify(ctx context.Context) bool {
 	return false
 }
 
+// ruleEnv is built once, after the clearance check, for every rule that runs.
+func (v *evaluation) ruleEnv() *rulex.Env {
+	if v.env != nil {
+		return v.env
+	}
+	f := v.f
+	env := &rulex.Env{Req: v.r, IP: f.ip.Unmap(), ASN: f.asn.ASN, Country: f.cc, TLS: f.tls != nil, JA3: ja3Of(*f), H2: f.h2,
+		UAFamily: string(f.ua.Family), UABrowser: f.ua.Browser, UAOS: f.ua.OS, Mobile: f.ua.Mobile, Cleared: v.cleared, Bot: v.verifiedBot}
+	if f.tls != nil {
+		env.JA4 = f.tls.JA4.Full
+	}
+	if f.tcp != nil {
+		env.TCPOS = f.tcp.OS
+	}
+	if data := v.data; data != nil {
+		env.InList = func(name string, ip netip.Addr) bool { return data.IP.InFeed(name, ip) }
+	}
+	v.env = env
+	return env
+}
+
+// verifiedBot is Cloudflare's cf.client.bot: a catalogued bot whose IP proves it.
+func (v *evaluation) verifiedBot() bool {
+	if v.data == nil {
+		return false
+	}
+	for _, b := range v.data.Bots.Match(v.f.uaRaw) {
+		if b.Verifiable() && v.e.verifyBot(v.ctx, v.data, b, v.f.ip, v.f.asn.ASN) {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *evaluation) rates() bool {
+	now := time.Now()
+	for i := range v.rules.Rates {
+		rr := &v.rules.Rates[i]
+		if rr.Action == "challenge" && v.cleared {
+			continue
+		}
+		if rr.Expr != nil && !rr.Expr.Match(v.ruleEnv()) {
+			continue
+		}
+		over, retry := v.e.windows.Hit(rr.Name+"\x00"+v.rateKey(rr), rr.Requests, rr.Period, rr.Timeout, now)
+		if !over {
+			continue
+		}
+		why := "rate:" + rr.Name
+		switch rr.Action {
+		case "ratelimit":
+			v.d.retry = retry
+			return v.end(RateLimit, why)
+		case "deny":
+			return v.end(Deny, why)
+		case "challenge":
+			v.forced = true
+		}
+		v.d.Reasons = append(v.d.Reasons, why)
+	}
+	return false
+}
+
+func (v *evaluation) rateKey(rr *store.RateRule) string {
+	var b strings.Builder
+	for i, k := range rr.Keys {
+		if i > 0 {
+			b.WriteByte(0)
+		}
+		switch k.Kind {
+		case "ip":
+			b.WriteString(clientKey(v.f.ip))
+		case "asn":
+			b.WriteString(strconv.Itoa(v.f.asn.ASN))
+		case "country":
+			b.WriteString(v.f.cc)
+		case "host":
+			b.WriteString(hostOnly(v.r.Host))
+		case "path":
+			b.WriteString(v.r.URL.Path)
+		case "ja4":
+			b.WriteString(v.f.ja4)
+		case "h2":
+			b.WriteString(v.f.h2)
+		case "ua":
+			b.WriteString(v.f.uaRaw)
+		case "header":
+			b.WriteString(strings.Join(v.r.Header.Values(k.Name), ","))
+		case "cookie":
+			if c, err := v.r.Cookie(k.Name); err == nil {
+				b.WriteString(c.Value)
+			}
+		case "query":
+			b.WriteString(strings.Join(v.r.URL.Query()[k.Name], ","))
+		}
+	}
+	if b.Len() > 64 { // long header values would make the counter map large
+		sum := sha256.Sum256([]byte(b.String()))
+		return hex.EncodeToString(sum[:16])
+	}
+	return b.String()
+}
+
 func (v *evaluation) policy() bool {
-	inFeed := func(feed string) bool { return v.data != nil && v.data.IP.InFeed(feed, v.f.ip) }
 	for i := range v.rules.Policy {
 		p := &v.rules.Policy[i]
-		if !p.Match(v.r, v.f.asn.ASN, v.f.cc, inFeed) {
+		if !p.Match(v.ruleEnv()) {
 			continue
 		}
 		switch p.Action {

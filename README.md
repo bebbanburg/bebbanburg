@@ -60,7 +60,7 @@ favour **never bothering a real visitor** over blocking everything.
     <td align="center"><h2>4.6 M</h2>database rows in 34 tables</td>
     <td align="center"><h2>121</h2>feed sources</td>
     <td align="center"><h2>170 MB</h2>memory, everything loaded</td>
-    <td align="center"><h2>140</h2>tests across the repos, plus 7 fuzzers</td>
+    <td align="center"><h2>281</h2>tests across the repos, plus 8 fuzzers</td>
   </tr>
 </table>
 
@@ -72,7 +72,7 @@ favour **never bothering a real visitor** over blocking everything.
 flowchart LR
     A([visitor]) --> B[TLS, HTTP/2, TCP<br/>fingerprints]
     B --> C{gate}
-    C -- "ban, trap, honeypot, unknown host" --> X[deny]
+    C -- "ban, trap, honeypot, unknown host, rate rule" --> X[deny]
     C -- "allowlisted IP" --> OK[admit]
     C --> D{identify}
     D -- "verified bot, admit rule" --> OK
@@ -133,7 +133,8 @@ flowchart LR
       its own copy of the script with its own payload keys, rotated daily, so a solver written
       against the public source sends nothing the server reads. At startup and at each daily
       rotation the server sends a recorded real Chrome through the whole check and alerts if it
-      would not pass.
+      would not pass. The proof of work gets harder for a suspicious score, for a client that
+      failed or left pages unsolved, and for everyone during a surge of checks.
     </td>
     <td valign="top">
       <h3>🎨 Pixel truth</h3>
@@ -165,6 +166,9 @@ paths and fingerprints, and the latest blocks with one-click "allow IP" and "all
 <p align="center">
   <img src="docs/dashboard.png" alt="bebbanburg dashboard" width="900">
 </p>
+
+Below the decisions, the configuration history lists every change with what it touched and a
+restore button.
 
 Every block page and failed check shows a reference. When a real visitor sends you one,
 `POST /events/{ref}/allow` (or the button above) lets them in and lifts their ban.
@@ -225,11 +229,13 @@ curl -X PUT --data enforce 127.0.0.1:9090/settings/mode  # enforce
 
 | Table | What it holds |
 |---|---|
-| `settings` | 68 settings: mode, thresholds, difficulty, clearance, rate limits, bans, alerts, robots.txt, honeypot. Each has a note. |
+| `settings` | 73 settings: mode, thresholds, difficulty, clearance, rate limits, bans, alerts, robots.txt, honeypot. Each has a note. |
 | `weights` | 184 signals. `0` turns one off; `soft` means it can challenge but never deny. |
 | `ip_rules` | manual allow and deny by IP or CIDR, plus bans bebbanburg saved |
 | `bot_policy`, `bot_overrides` | what to do per bot category (39 of them) or per bot |
-| `policy_rules` | admit, challenge, deny or score by method, path, query, User-Agent, header, ASN, country or IP feed. Presets for git over HTTPS, `go get` and container registries are there, turned off. |
+| `policy_rules` | admit, challenge, deny or score by method, path, query, User-Agent, header, ASN, country, IP feed or a [rule expression](#-rules). Presets for git over HTTPS, `go get` and container registries are there, turned off. |
+| `rate_rules` | rate limits per IP, network, header, cookie or any mix, for requests an expression picks |
+| `config_versions` | every configuration that loaded, for diff and restore |
 | `exempt_paths`, `trap_paths` | paths that skip the check, paths that ban |
 | `country_rules` | deny or score a country |
 | `feeds` | every data source with its URL, format, category, score and refresh interval |
@@ -265,12 +271,60 @@ Send `Authorization: Bearer <admin_token>` when a token is set. Browsers get a l
 | `GET /feeds`, `POST /feeds/update` | feed status, refresh now |
 | `GET /gpu` | learned GPU pixel hashes |
 | `GET /export/blocklist.txt` | current bans, one per line |
+| `GET /policy-rules`, `PUT` or `DELETE /policy-rules/{name}` | policy rules; `PUT` changes only the fields you send |
+| `GET /rate-rules`, `PUT` or `DELETE /rate-rules/{name}` | rate rules, the same way |
+| `GET /rules/fields`, `POST /rules/check` | expression fields; `{"expr":"...","request":{"url":"...","ip":"..."}}` checks one and tries it |
+| `GET /config/versions`, `GET /config/versions/{id}/diff?against=` | configuration history and what changed |
+| `POST /config/versions/{id}/restore` | make an old configuration live again |
 | `POST /reload` | reload rules now |
 
 Your backend receives the verdict as request headers: `X-Bebbanburg-Action`, `-Score`,
 `-Reasons`, `-Ja4`, `-H2`, `-Asn`, `-Country` and more. Copies sent by the client are removed.
 
 </details>
+
+## 📜 Rules
+
+Policy and rate rules take expressions in the
+[Cloudflare Rules language](https://developers.cloudflare.com/ruleset-engine/rules-language/),
+so a custom rule copied from a Cloudflare dashboard works as it is.
+
+```sh
+# the WordPress login, for the office only
+curl -X PUT 127.0.0.1:9090/policy-rules/wp-login -d '{"action": "deny",
+  "expr": "http.request.uri.path eq \"/wp-login.php\" and not ip.src in {203.0.113.0/24}"}'
+
+# over 10 login posts a minute from one client: check it, and keep checking for 10 minutes
+curl -X PUT 127.0.0.1:9090/rate-rules/login -d '{"action": "challenge", "keys": "ip",
+  "requests": 10, "period_seconds": 60, "timeout_seconds": 600,
+  "expr": "http.request.method eq \"POST\" and http.request.uri.path wildcard \"*/login*\""}'
+```
+
+| | |
+|---|---|
+| Operators | `eq` `ne` `lt` `le` `gt` `ge` `contains` `matches` `wildcard` `strict wildcard` `in`, `and` `or` `xor` `not`, and their symbol forms |
+| Values | strings, raw strings `r"..."`, numbers, IPs and networks, sets `{...}` with ranges `80..90`, `$name` for any IP feed |
+| Functions | `lower` `upper` `len` `starts_with` `ends_with` `url_decode` `any` `all` |
+| Request | `http.request.method`, `.uri`, `.uri.path`, `.uri.query`, `.full_uri`, `.version`, `.headers["name"]`, `.cookies["name"]`, `.uri.args["name"]`, `http.host`, `http.user_agent`, `http.referer`, `ssl` |
+| Client | `ip.src`, `ip.src.asnum`, `ip.src.country`, `cf.client.bot` (a bot proven by its IP), `cf.bot_management.ja4`, `.ja3_hash` |
+| bebbanburg's own | `bebbanburg.ua.family`, `.ua.browser`, `.ua.os`, `.ua.mobile`, `bebbanburg.tcp.os`, `bebbanburg.h2`, `bebbanburg.cleared` |
+
+A rate rule counts the requests its expression picks, per key, over a sliding period. Keys
+are any mix of `ip`, `asn`, `country`, `host`, `path`, `ja4`, `h2`, `ua`, `header:Name`,
+`cookie:Name` and `query:name`. Over the limit it answers 429 with `Retry-After`, denies,
+challenges clients without a clearance, or only logs. Three examples ship turned off.
+
+Every configuration that loads, whether changed through the API, the dashboard or any SQLite
+tool, is kept as a version. A restore makes an old one live again as a new version, and is
+refused if that version no longer loads. Bans and learned fingerprints are data, not
+configuration, so a restore leaves them alone. From a shell, also when the admin port is out
+of reach:
+
+```sh
+./bebbanburg config versions          # history with what each change touched
+./bebbanburg config diff 41           # rows added, removed and changed by version 41
+./bebbanburg config restore 40        # back to version 40
+```
 
 ## 🛰️ Deploying
 
@@ -320,8 +374,8 @@ WantedBy=multi-user.target
 ## 🛠️ Development
 
 ```sh
-go test -race ./...                                  # 106 tests, including end-to-end TLS and HTTP/2
-go test -fuzz FuzzDecodeForms ./internal/store       # one of 2 fuzz targets here
+go test -race ./...                                  # 251 tests, including end-to-end TLS and HTTP/2
+go test -fuzz FuzzCompile ./internal/rulex           # one of 3 fuzz targets here
 ```
 
 Browser checks are regression-tested with submissions captured from real Chrome and
@@ -333,7 +387,8 @@ cmd/fpcapture        capture server for tools/recorder
 internal/engine      request pipeline, challenge endpoints, admin API
 internal/challenge   challenge page, tokens, clearance, browser checks
 internal/feeds       feed download and parsers
-internal/store       schema, rules and settings
+internal/store       schema, rules, settings and their history
+internal/rulex       rule expressions in the Cloudflare Rules language
 internal/...         ipset, iprep, asn, geo, bots, knownfp, allowlist, gpu,
                      ratelimit, cache, static
 ```

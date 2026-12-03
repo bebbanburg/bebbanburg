@@ -111,8 +111,31 @@ button:hover { border-color:var(--accent); }
   </table></div>
   {{else}}<div class="empty">Nothing yet.</div>{{end}}
 </div>
+
+<div class="card" style="margin-top:12px">
+  <h2>Configuration history</h2>
+  {{if .Versions}}<div class="scroll"><table class="recent">
+    <tr><th>#</th><th>Time (UTC)</th><th>How</th><th>What changed</th><th></th></tr>
+    {{range $i, $v := .Versions}}<tr>
+      <td class="k">{{$v.ID}}</td>
+      <td class="act">{{$v.Created.UTC.Format "Jan 02 15:04:05"}}</td>
+      <td class="act">{{$v.Source}}</td>
+      <td class="sub k">{{$v.Summary}}</td>
+      <td class="act"><a class="sub" href="config/versions/{{$v.ID}}/diff">diff</a>{{if $i}} <button data-restore="{{$v.ID}}">restore</button>{{else}} <span class="sub">live</span>{{end}}</td>
+    </tr>{{end}}
+  </table></div>
+  {{else}}<div class="empty">Nothing yet.</div>{{end}}
+</div>
 </div>
 <script>
+document.addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-restore]");
+  if (!b || !confirm("Restore configuration #" + b.dataset.restore + "? The current one stays in the history.")) return;
+  b.disabled = true;
+  fetch("config/versions/" + b.dataset.restore + "/restore", { method: "POST" })
+    .then(function (r) { return r.json().then(function (j) { if (r.ok) location.reload(); else b.textContent = j.error || "failed"; }); })
+    .catch(function () { b.textContent = "failed"; });
+});
 document.addEventListener("click", function (e) {
   var b = e.target.closest("button[data-ref]");
   if (!b) return;

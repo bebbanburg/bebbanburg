@@ -36,6 +36,8 @@ type Decision struct {
 	Reasons []string `json:"reasons"`
 
 	refresh string
+	retry   time.Duration // Retry-After for a rate limit
+	pow     int           // extra proof-of-work bits on the challenge page
 
 	clearID string
 	// A claimed link-preview bot gets a preview card, not the challenge.
@@ -76,6 +78,10 @@ type Engine struct {
 	strikes       strikes
 	rot           rotation
 	reuse         reuse
+	windows       ratelimit.Windows
+	fails         ratelimit.Decay
+	issues        ratelimit.Decay
+	surge         ratelimit.Windows
 	wba           webbotauth.Verifier
 	cards         preview.Cache
 
@@ -129,6 +135,11 @@ func (e *Engine) Sweep() {
 		e.strikes.sweep(time.Now(), r.Settings.StrikeMemory)
 		e.rot.sweep(r.Settings.UARotationWindow)
 		e.reuse.sweep(r.Settings.SignalsReuseWindow)
+		now := time.Now()
+		e.windows.Sweep(now)
+		e.surge.Sweep(now)
+		e.fails.Sweep(r.Settings.ChallengeAdaptHalfLife, now)
+		e.issues.Sweep(r.Settings.ChallengeAdaptHalfLife, now)
 	}
 }
 

@@ -297,6 +297,7 @@ func (e *Engine) AdminHandler(token string) http.Handler {
 		e.reloadNow(r.Context())
 		j(w, 200, map[string]any{"ok": true, "lifted": len(keys)})
 	})
+	e.ruleRoutes(mux, j, fail)
 	mux.HandleFunc("GET /{$}", e.serveDashboard)
 	mux.HandleFunc("GET /lookup", func(w http.ResponseWriter, r *http.Request) {
 		ip, err := netip.ParseAddr(r.URL.Query().Get("ip"))

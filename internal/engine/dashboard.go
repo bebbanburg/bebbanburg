@@ -96,10 +96,16 @@ func (e *Engine) serveDashboard(w http.ResponseWriter, r *http.Request) {
 		{"Top countries", rows(o.Countries)},
 		{"Top TLS fingerprints (JA4)", rows(o.JA4s)},
 	}
+	versions, err := e.Store.Versions(r.Context(), 8)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	err = dashboardTmpl.Execute(w, map[string]any{
-		"Observe": e.Store.Rules().Settings.Observe, "Hours": hours, "Now": time.Now().UTC().Format("15:04"),
+		"Versions": versions,
+		"Observe":  e.Store.Rules().Settings.Observe, "Hours": hours, "Now": time.Now().UTC().Format("15:04"),
 		"Tiles": tiles, "Series": chartSeries, "Chart": buildChart(o.Hours, hours > 24), "Tables": tables, "Recent": o.Recent,
 	})
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	_ "modernc.org/sqlite"
@@ -18,9 +19,14 @@ import (
 var migrations embed.FS
 
 type Store struct {
-	DB    *sql.DB
+	DB *sql.DB
+	// Warn receives errors that don't stop a reload, such as a failed config version write.
+	Warn  func(error)
 	rules atomic.Pointer[Rules]
 	evq   chan Event
+
+	verMu   sync.Mutex
+	verHash string
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -92,8 +98,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	return nil
 }
 
-func (s *Store) each(ctx context.Context, q string, fn func(*sql.Rows) error) error {
-	rs, err := s.DB.QueryContext(ctx, q)
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func each(ctx context.Context, db queryer, q string, fn func(*sql.Rows) error) error {
+	rs, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return err
 	}

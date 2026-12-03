@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bebbanburg/bebbanburg/internal/rulex"
 )
 
 type PolicyRule struct {
@@ -25,11 +27,12 @@ type PolicyRule struct {
 	ASNs      []int
 	Countries []string
 	IPFeed    string
+	Expr      *rulex.Expr
 }
 
-// Match reports whether every condition the rule sets holds. inFeed answers
-// whether the client IP is in a feed's ranges.
-func (p *PolicyRule) Match(r *http.Request, asn int, cc string, inFeed func(string) bool) bool {
+// Match reports whether every condition the rule sets holds.
+func (p *PolicyRule) Match(e *rulex.Env) bool {
+	r := e.Req
 	if len(p.Methods) > 0 && !slices.Contains(p.Methods, r.Method) {
 		return false
 	}
@@ -59,28 +62,43 @@ func (p *PolicyRule) Match(r *http.Request, asn int, cc string, inFeed func(stri
 			}
 		}
 	}
-	if len(p.ASNs) > 0 && !slices.Contains(p.ASNs, asn) {
+	if len(p.ASNs) > 0 && !slices.Contains(p.ASNs, e.ASN) {
 		return false
 	}
-	if len(p.Countries) > 0 && !slices.Contains(p.Countries, strings.ToUpper(cc)) {
+	if len(p.Countries) > 0 && !slices.Contains(p.Countries, strings.ToUpper(e.Country)) {
 		return false
 	}
-	if p.IPFeed != "" && (inFeed == nil || !inFeed(p.IPFeed)) {
+	if p.IPFeed != "" && (e.InList == nil || !e.InList(p.IPFeed, e.IP)) {
 		return false
 	}
-	return true
+	return p.Expr == nil || p.Expr.Match(e)
 }
 
-func (s *Store) loadPolicy(ctx context.Context) ([]PolicyRule, error) {
+func compileExpr(table, name, src string) (*rulex.Expr, error) {
+	if strings.TrimSpace(src) == "" {
+		return nil, nil
+	}
+	x, err := rulex.Compile(src)
+	if err != nil {
+		return nil, fmt.Errorf("%s %q expr: %w", table, name, err)
+	}
+	return x, nil
+}
+
+func loadPolicy(ctx context.Context, q queryer) ([]PolicyRule, error) {
 	var out []PolicyRule
-	err := s.each(ctx, `SELECT name, action, weight, methods, path, query, ua, header, asns, countries, ip_feed
+	err := each(ctx, q, `SELECT name, action, weight, methods, path, query, ua, header, asns, countries, ip_feed, expr
 		FROM policy_rules WHERE enabled = 1 ORDER BY priority, name`, func(rs *sql.Rows) error {
 		var p PolicyRule
-		var methods, path, query, uaRe, header, asns, ccs string
-		if err := rs.Scan(&p.Name, &p.Action, &p.Weight, &methods, &path, &query, &uaRe, &header, &asns, &ccs, &p.IPFeed); err != nil {
+		var methods, path, query, uaRe, header, asns, ccs, expr string
+		if err := rs.Scan(&p.Name, &p.Action, &p.Weight, &methods, &path, &query, &uaRe, &header, &asns, &ccs, &p.IPFeed, &expr); err != nil {
 			return err
 		}
-		var err error
+		x, err := compileExpr("policy_rules", p.Name, expr)
+		if err != nil {
+			return err
+		}
+		p.Expr = x
 		compile := func(field, expr string) *regexp.Regexp {
 			if expr == "" || err != nil {
 				return nil

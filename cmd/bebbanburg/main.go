@@ -34,7 +34,10 @@ func main() {
   bebbanburg [-config bebbanburg.json]                      run the proxy
   bebbanburg [-config bebbanburg.json] feeds list           show feed status
   bebbanburg [-config bebbanburg.json] feeds update [-force] [name...]
-                                                      download feeds now`)
+                                                      download feeds now
+  bebbanburg [-config bebbanburg.json] config versions   configuration history
+  bebbanburg [-config bebbanburg.json] config diff ID [AGAINST]
+  bebbanburg [-config bebbanburg.json] config restore ID roll back to version ID`)
 	}
 	flag.Parse()
 
@@ -45,6 +48,8 @@ func main() {
 		err = run(*cfgPath, log)
 	case args[0] == "feeds":
 		err = feedsCmd(*cfgPath, log, args[1:])
+	case args[0] == "config":
+		err = configCmd(*cfgPath, os.Stdout, args[1:])
 	default:
 		flag.Usage()
 		os.Exit(2)
@@ -75,6 +80,7 @@ func run(cfgPath string, log *slog.Logger) error {
 		return err
 	}
 	defer st.Close()
+	st.Warn = func(err error) { log.Warn("rules", "err", err) }
 	al, err := allowlist.New(ctx, st.DB)
 	if err != nil {
 		return err

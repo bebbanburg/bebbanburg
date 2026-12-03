@@ -35,6 +35,7 @@ func TestCleanupMigrationUpgrade(t *testing.T) {
 		"UPDATE feeds SET last_success = '2026-12-01T00:00:00Z', etag = 'intel:abc' WHERE kind = 'bots'",
 		// Undo the schema changes made after 6, so the later migrations run as on a real install.
 		"ALTER TABLE weights DROP COLUMN shadow",
+		"ALTER TABLE policy_rules DROP COLUMN expr",
 		"PRAGMA user_version = 6",
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -87,6 +88,7 @@ func TestPreviewCardsMigration(t *testing.T) {
 		for _, q := range []string{
 			"DELETE FROM settings WHERE key = 'preview_cards'",
 			"UPDATE settings SET value = '" + tc.old + "' WHERE key = 'unverified_bot_rpm'",
+			"ALTER TABLE policy_rules DROP COLUMN expr",
 			"PRAGMA user_version = 9",
 		} {
 			if _, err := st.DB.Exec(q); err != nil {

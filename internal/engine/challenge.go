@@ -21,7 +21,6 @@ import (
 func (e *Engine) bind(f facts) string { return e.Iss.Binding(f.ip, f.ja4, f.h2, f.uaRaw) }
 
 func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts, d Decision, ref string) {
-	score := d.Score
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -35,15 +34,7 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 		io.WriteString(w, `{"error":"challenge_required"}`)
 		return
 	}
-	// Phones get half the extra-bit cap: their CPUs are slow.
 	s := rules.Settings
-	extra := 0
-	if s.ChallengeBitsPer > 0 {
-		extra = min(score/s.ChallengeBitsPer, s.ChallengeExtraBitsMax)
-		if f.ua.Mobile {
-			extra = min(extra, s.ChallengeExtraBitsMax/2)
-		}
-	}
 	text := challenge.TextFor(r.Header.Get("Accept-Language"))
 	h.Set("Accept-CH", acceptCH)
 	h.Set("Content-Language", text.Lang)
@@ -58,7 +49,7 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 	if r.Method == http.MethodHead {
 		return // no token: HEAD must not drain the puzzle pool
 	}
-	tok, diff := e.Iss.IssueHarder(e.bind(f), r.URL.RequestURI(), extra)
+	tok, diff := e.Iss.IssueHarder(e.bind(f), r.URL.RequestURI(), d.pow)
 	js, err := e.scripts().Script()
 	if err != nil {
 		e.Log.Error("challenge script", "err", err)
@@ -201,6 +192,7 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	// in memory.
 	failed := func(certain bool) {
 		s := rules.Settings
+		e.powFailed(key, s)
 		s.PersistBans = s.PersistBans && certain
 		if !s.Observe && pen.Fail(key) {
 			e.ban(f.ip, "penalty", "challenge failures", s.Penalty, s)
@@ -252,6 +244,7 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	}
 	val, ttl := e.Iss.ClearanceFor(e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip, short)
 	setClearance(w, val, ttl)
+	e.powPassed(key)
 	d.Action = Pass
 	if s := sub.Signals; e.GPU != nil && res.Score == 0 && s.GLX && s.GLHash != "" && !challenge.PrivacyMode(s, view) {
 		prefix := challenge.Prefix(f.ip, rules.Settings.BindV4, rules.Settings.BindV6)
@@ -314,6 +307,7 @@ func (e *Engine) noJSPass(w http.ResponseWriter, r *http.Request, rules *store.R
 	}
 	val, ttl := e.Iss.ClearanceFor(e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip, s.NoJSClearance)
 	setClearance(w, val, ttl)
+	e.powPassed(key)
 	e.record(r, f, Decision{Action: Pass, Reasons: []string{"nojs"}}, rules)
 	http.Redirect(w, r, ret, http.StatusSeeOther)
 }

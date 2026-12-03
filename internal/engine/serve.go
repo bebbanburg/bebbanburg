@@ -2,6 +2,7 @@ package engine
 
 import (
 	"io"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -42,6 +43,11 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		card = res.Card
 	}
+	if d.Action == Challenge && !d.card && !rules.Settings.Observe && r.Method != http.MethodHead && wantsHTML(r) {
+		var why []string
+		d.pow, why = e.issuePow(rules.Settings, &f, d.Score, time.Now())
+		d.Reasons = append(d.Reasons, why...)
+	}
 	ref := e.record(r, f, d, rules)
 
 	if rules.Settings.Observe {
@@ -61,7 +67,11 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.serveChallenge(w, r, rules, f, d, ref)
 	case RateLimit:
 		e.probed(r, f, rules.Settings)
-		w.Header().Set("Retry-After", "10")
+		retry := 10
+		if d.retry > 0 {
+			retry = int(math.Ceil(d.retry.Seconds()))
+		}
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
 		e.blocked(w, r, rules, http.StatusTooManyRequests, ref)
 	default:
 		e.probed(r, f, rules.Settings)
