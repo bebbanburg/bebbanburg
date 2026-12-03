@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -104,4 +105,29 @@ func rotateTicketKeys(ctx context.Context, l *listener.Listener, secret []byte) 
 			}
 		}
 	}
+}
+
+// hostPolicy is the set of Host names the certificates cover; nil (no check)
+// for a self-signed development setup. Browsers may reuse one HTTP/2
+// connection for every name on a certificate, so Host is checked against the
+// certificate, not against the connection's SNI.
+func hostPolicy(cfg *Config, tc *tls.Config) func(string) bool {
+	switch {
+	case len(cfg.TLS.AutocertHosts) > 0:
+		ok := map[string]bool{}
+		for _, h := range cfg.TLS.AutocertHosts {
+			ok[strings.TrimSuffix(strings.ToLower(h), ".")] = true
+		}
+		return func(h string) bool { return ok[h] }
+	case cfg.TLS.CertFile != "" && len(tc.Certificates) > 0:
+		leaf := tc.Certificates[0].Leaf
+		if leaf == nil {
+			var err error
+			if leaf, err = x509.ParseCertificate(tc.Certificates[0].Certificate[0]); err != nil {
+				return nil
+			}
+		}
+		return func(h string) bool { return h != "" && leaf.VerifyHostname(h) == nil }
+	}
+	return nil
 }

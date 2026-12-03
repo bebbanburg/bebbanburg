@@ -61,6 +61,7 @@ func (e *Engine) AdminHandler(token string) http.Handler {
 			"rules_loaded":    rules.Loaded,
 		})
 	})
+	mux.HandleFunc("GET /metrics", e.serveMetrics)
 	mux.HandleFunc("GET /events", func(w http.ResponseWriter, r *http.Request) {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 		if limit <= 0 || limit > 1000 {

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -44,6 +45,8 @@ type harness struct {
 	url  string
 	seen chan http.Header
 	tap  chan []byte // verify bodies, for tests that read what a browser sent
+	// before, when set, edits each request before the engine sees it.
+	before func(*http.Request)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -99,6 +102,9 @@ func newHarness(t *testing.T) *harness {
 			default:
 			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		if h.before != nil {
+			h.before(r)
 		}
 		h.eng.ServeHTTP(w, r)
 	})
@@ -163,7 +169,15 @@ func do(t *testing.T, c *http.Client, r *http.Request) (*http.Response, string) 
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	var rd io.Reader = resp.Body
+	if resp.Header.Get("Content-Encoding") == "gzip" { // as a browser would
+		gz, err := gzip.NewReader(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rd = gz
+	}
+	b, _ := io.ReadAll(rd)
 	return resp, string(b)
 }
 
@@ -449,17 +463,23 @@ func TestBotCatalogueAndOverrides(t *testing.T) {
 		}
 		exec(`INSERT INTO bot_patterns (bot_id, pattern) VALUES (?,?)`, bid, pat)
 	}
+	h.st.SetSetting(ctx, "unverified_bot_rpm", "60")
+	h.st.Reload(ctx)
 	addBot("test", "evilbot", "ai", `EvilBot/`)
 	addBot("test", "previewbot", "preview", `PreviewBot/`)
 	addBot("test", "mixedbot", "ai,preview", `MixedBot/`)
 	exec(`INSERT INTO bot_overrides (feed, ext_id, action) VALUES ('test','mixedbot','allow')`)
 	h.reloadData()
-	_ = ctx
 
+	// 200 means the backend answered: a claimed preview bot that isn't
+	// admitted gets a 200 preview card instead.
 	get := func(ua string) int {
 		r, _ := http.NewRequest("GET", h.url+"/", nil)
 		r.Header.Set("User-Agent", ua)
-		resp, _ := do(t, h.client(true), r)
+		resp, body := do(t, h.client(true), r)
+		if resp.StatusCode == 200 && !strings.Contains(body, "hello from backend") {
+			return 0
+		}
 		return resp.StatusCode
 	}
 	if c := get("Mozilla/5.0 (compatible; EvilBot/1.0)"); c != 403 {

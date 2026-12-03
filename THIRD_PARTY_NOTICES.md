@@ -17,6 +17,12 @@
   [challenge](https://github.com/bebbanburg/challenge), distinct-value leaky buckets in
   `internal/ratelimit`, and the trap and bad-bot lists fetched as feeds.
 
+- **Anubis** ideas behind our own code: Open Graph passthrough (`internal/preview`), policy
+  rules, the meta-refresh check for visitors without JavaScript, letting Google's
+  user-triggered fetchers through, imprint links and a honeypot link inside a non-JavaScript
+  `<script>` block.
+  Copyright (c) 2025 Xe Iaso, MIT License, https://github.com/TecharoHQ/anubis.
+
 ## Data
 
 bebbanburg ships no third-party lists. Feeds are downloaded at runtime, from the signed

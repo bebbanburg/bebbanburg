@@ -41,6 +41,15 @@ func backend(cfg *Config, inject func() (string, string)) (http.Handler, error) 
 		},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(u)
+			// Rewrite has already dropped query parameters containing ";"
+			// (gitweb's ?p=x.git;a=summary): send the query as it came.
+			pr.Out.URL.RawQuery = u.RawQuery
+			if q := pr.In.URL.RawQuery; q != "" {
+				if pr.Out.URL.RawQuery != "" {
+					pr.Out.URL.RawQuery += "&"
+				}
+				pr.Out.URL.RawQuery += q
+			}
 			pr.SetXForwarded()
 			pr.Out.Header.Set("X-Forwarded-Proto", "https")
 			pr.Out.Host = pr.In.Host

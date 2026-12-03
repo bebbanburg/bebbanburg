@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	stdlog "log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -126,6 +127,7 @@ func run(cfgPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	eng.HostAllowed = hostPolicy(cfg, tlsCfg)
 	lc := net.ListenConfig{Control: listener.ListenControl} // TCP_SAVE_SYN on Linux
 	ln, err := lc.Listen(ctx, "tcp", cfg.Listen)
 	if err != nil {
@@ -134,16 +136,8 @@ func run(cfgPath string, log *slog.Logger) error {
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetUnencryptedHTTP2(true) // TLS is terminated by the fingerprint listener; h2 arrives decrypted
-	srv := &http.Server{
-		Handler:           eng,
-		Protocols:         &protos,
-		ConnContext:       listener.WithState,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       2 * time.Minute, // whole request incl. body (per stream on h2)
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelDebug),
-	}
+	srv := newServer(eng, slog.NewLogLogger(log.Handler(), slog.LevelDebug))
+	srv.Protocols = &protos
 	servers := []*http.Server{srv}
 	nl := listener.New(ln, tlsCfg)
 	nl.Admit = eng.AdmitConn
@@ -174,4 +168,19 @@ func run(cfgPath string, log *slog.Logger) error {
 		_ = s.Shutdown(sctx)
 	}
 	return nil
+}
+
+// No ReadTimeout: it covers the whole request body, and on HTTP/1.1 its
+// deadline also cancels a response still streaming (SSE, long downloads,
+// slow uploads past it fail). Slow clients are bounded by the per-client
+// connection cap, and the verify endpoint sets its own deadline.
+func newServer(h http.Handler, errLog *stdlog.Logger) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ConnContext:       listener.WithState,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          errLog,
+	}
 }

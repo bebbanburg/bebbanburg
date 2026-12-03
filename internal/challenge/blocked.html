@@ -17,6 +17,7 @@ p { color:var(--muted); margin:.25rem 0; }
 .ref { margin-top:1.25rem; padding-top:1rem; border-top:1px solid var(--line); font-size:.875rem; }
 code { font:600 .9rem ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; color:var(--fg); user-select:all; }
 a { color:var(--accent); }
+.legal { position:fixed; bottom:12px; left:0; right:0; text-align:center; font-size:.8125rem; color:var(--muted); }
 </style>
 </head>
 <body>
@@ -27,5 +28,6 @@ a { color:var(--accent); }
   <p class="ref">If you think this is a mistake, send the site owner this reference:<br><code>{{.Ref}}</code>
   {{if .ContactHref}}<br><a href="{{.ContactHref}}">{{.Contact}}</a>{{else if .Contact}}<br>{{.Contact}}{{end}}</p>
 </div></main>
-</body>
+{{with .LegalLinks}}{{if or .Imprint .Privacy}}<footer class="legal">{{if .Imprint}}<a href="{{.Imprint}}">{{.ImprintLabel}}</a>{{end}}{{if and .Imprint .Privacy}} · {{end}}{{if .Privacy}}<a href="{{.Privacy}}">{{.PrivacyLabel}}</a>{{end}}</footer>
+{{end}}{{end}}</body>
 </html>

@@ -15,6 +15,7 @@ import (
 	"github.com/bebbanburg/bebbanburg/internal/feeds"
 	"github.com/bebbanburg/bebbanburg/internal/goodbots"
 	"github.com/bebbanburg/bebbanburg/internal/gpu"
+	"github.com/bebbanburg/bebbanburg/internal/preview"
 	"github.com/bebbanburg/bebbanburg/internal/ratelimit"
 	"github.com/bebbanburg/bebbanburg/internal/store"
 	"github.com/bebbanburg/bebbanburg/internal/webbotauth"
@@ -37,6 +38,10 @@ type Decision struct {
 	refresh string
 
 	clearID string
+	// A claimed link-preview bot gets a preview card, not the challenge.
+	card bool
+	// The challenge page may offer the no-JavaScript pass.
+	nojs bool
 }
 
 type Engine struct {
@@ -49,6 +54,9 @@ type Engine struct {
 	Feeds   *feeds.Runner
 	Next    http.Handler
 	Log     *slog.Logger
+	// HostAllowed, when set, says whether a Host header names a site this
+	// server holds a certificate for; other hosts are denied.
+	HostAllowed func(host string) bool
 
 	data atomic.Pointer[dataset.Data]
 
@@ -69,6 +77,7 @@ type Engine struct {
 	rot           rotation
 	reuse         reuse
 	wba           webbotauth.Verifier
+	cards         preview.Cache
 
 	counts sync.Map
 }

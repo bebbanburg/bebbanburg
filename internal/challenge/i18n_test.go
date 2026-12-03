@@ -40,7 +40,7 @@ func TestTextFor(t *testing.T) {
 func TestTextsComplete(t *testing.T) {
 	en := texts["en"]
 	for code, tx := range texts {
-		if tx.Lang == "" || tx.Title == "" || tx.NoScript == "" || tx.NoScriptRef == "" {
+		if tx.Lang == "" || tx.Title == "" || tx.NoScript == "" || tx.NoScriptRef == "" || tx.Imprint == "" || tx.Privacy == "" {
 			t.Errorf("%s: page strings missing", code)
 		}
 		if strings.Count(tx.Lead, "%s") != 1 || strings.Count(tx.Lead, "%") != 1 {

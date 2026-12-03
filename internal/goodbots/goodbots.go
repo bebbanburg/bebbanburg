@@ -2,6 +2,7 @@ package goodbots
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"strings"
@@ -16,8 +17,13 @@ type Bot struct {
 	Suffixes []string `json:"suffixes"`
 }
 
+type resolver interface {
+	LookupAddr(ctx context.Context, addr string) ([]string, error)
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
 type Verifier struct {
-	resolver *net.Resolver
+	resolver resolver
 	ttl      time.Duration
 
 	cache    *lru.Cache[string, verdict]
@@ -62,10 +68,11 @@ func (v *Verifier) Verify(ctx context.Context, b Bot, ip netip.Addr) bool {
 
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
-	c.ok = v.check(cctx, b, ip)
+	ok, sure := v.check(cctx, b, ip)
+	c.ok = ok
 	ttl := v.ttl
-	if !c.ok && cctx.Err() != nil {
-		ttl = time.Minute // don't cache DNS timeouts for long
+	if !ok && (!sure || cctx.Err() != nil) {
+		ttl = time.Minute // a DNS failure is not an answer: ask again soon
 	}
 	v.cache.Add(key, verdict{c.ok, time.Now().Add(ttl)})
 	v.mu.Lock()
@@ -76,11 +83,13 @@ func (v *Verifier) Verify(ctx context.Context, b Bot, ip netip.Addr) bool {
 }
 
 // Forward-confirmed reverse DNS: a PTR alone is set by whoever holds the IP.
-func (v *Verifier) check(ctx context.Context, b Bot, ip netip.Addr) bool {
+// sure is false when a lookup failed rather than answered.
+func (v *Verifier) check(ctx context.Context, b Bot, ip netip.Addr) (ok, sure bool) {
 	names, err := v.resolver.LookupAddr(ctx, ip.String())
 	if err != nil {
-		return false
+		return false, notFound(err)
 	}
+	sure = true
 	for _, n := range names {
 		host := strings.TrimSuffix(strings.ToLower(n), ".")
 		if !hasSuffix(host, b.Suffixes) {
@@ -88,19 +97,37 @@ func (v *Verifier) check(ctx context.Context, b Bot, ip netip.Addr) bool {
 		}
 		addrs, err := v.resolver.LookupNetIP(ctx, "ip", host)
 		if err != nil {
+			sure = sure && notFound(err)
 			continue
 		}
 		for _, a := range addrs {
 			if a.Unmap() == ip.Unmap() {
-				return true
+				return true, true
 			}
 		}
 	}
-	return false
+	return false, sure
 }
 
+func notFound(err error) bool {
+	var de *net.DNSError
+	return errors.As(err, &de) && de.IsNotFound
+}
+
+// A suffix matches whole labels only: "pinterest.com" must not accept
+// "evilpinterest.com".
 func hasSuffix(host string, sfx []string) bool {
 	for _, s := range sfx {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "" {
+			continue
+		}
+		if !strings.HasPrefix(s, ".") {
+			if host == s {
+				return true
+			}
+			s = "." + s
+		}
 		if strings.HasSuffix(host, s) {
 			return true
 		}

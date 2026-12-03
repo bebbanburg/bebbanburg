@@ -51,6 +51,12 @@ type Settings struct {
 	SignalsReuseWindow     time.Duration
 	SignalsReuseMax        int
 	UnverifiedBotRPM       int
+	PreviewCards           bool
+	ImprintURL             string
+	PrivacyURL             string
+	NoJS                   bool
+	NoJSWait               time.Duration
+	NoJSClearance          time.Duration
 	MaxConnsPerClient      int
 	ChallengeBitsPer       int
 	ChallengeExtraBitsMax  int
@@ -144,6 +150,12 @@ func parseSettings(kv map[string]string) (Settings, error) {
 		SignalsReuseWindow:     time.Duration(num("signals_reuse_window_seconds")) * time.Second,
 		SignalsReuseMax:        num("signals_reuse_max"),
 		UnverifiedBotRPM:       num("unverified_bot_rpm"),
+		PreviewCards:           flag("preview_cards"),
+		ImprintURL:             str("imprint_url"),
+		PrivacyURL:             str("privacy_url"),
+		NoJS:                   flag("nojs_challenge"),
+		NoJSWait:               time.Duration(num("nojs_wait_seconds")) * time.Second,
+		NoJSClearance:          time.Duration(num("nojs_clearance_minutes")) * time.Minute,
 		MaxConnsPerClient:      num("max_conns_per_client"),
 		ChallengeBitsPer:       num("challenge_bits_per"),
 		ChallengeExtraBitsMax:  num("challenge_extra_bits_max"),

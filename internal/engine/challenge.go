@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -19,7 +20,8 @@ import (
 
 func (e *Engine) bind(f facts) string { return e.Iss.Binding(f.ip, f.ja4, f.h2, f.uaRaw) }
 
-func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts, score int, ref string) {
+func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts, d Decision, ref string) {
+	score := d.Score
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -46,6 +48,12 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 	h.Set("Accept-CH", acceptCH)
 	h.Set("Content-Language", text.Lang)
 	h.Set("Content-Type", "text/html; charset=utf-8")
+	if r.Method != http.MethodHead {
+		setTestCookie(w)
+		rememberReferer(w, r)
+	}
+	out, done := compressed(w, r)
+	defer done()
 	w.WriteHeader(http.StatusForbidden)
 	if r.Method == http.MethodHead {
 		return // no token: HEAD must not drain the puzzle pool
@@ -56,8 +64,13 @@ func (e *Engine) serveChallenge(w http.ResponseWriter, r *http.Request, rules *s
 		e.Log.Error("challenge script", "err", err)
 		return
 	}
-	if err := challenge.Render(w, challenge.PageData{Token: tok, Difficulty: diff, SiteName: s.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath, Script: template.JS(js),
-		Ref: ref, Contact: s.DenyContact, T: text}); err != nil {
+	page := challenge.PageData{Token: tok, Difficulty: diff, SiteName: s.SiteName, Probe: e.Iss.ProbeJS(tok), Honeypot: s.HoneypotPath, Script: template.JS(js),
+		Ref: ref, Contact: s.DenyContact, T: text, Legal: challenge.Legal{Imprint: s.ImprintURL, Privacy: s.PrivacyURL}}
+	if d.nojs {
+		page.NoJS = NoJSPath + "?t=" + url.QueryEscape(e.Iss.IssueNoJS(e.bind(f), r.URL.RequestURI()))
+		page.NoJSWait = int(s.NoJSWait.Seconds())
+	}
+	if err := challenge.Render(out, page); err != nil {
 		e.Log.Error("render challenge", "err", err)
 	}
 }
@@ -81,6 +94,10 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	}
 	if r.URL.Path == ErrorPath && r.Method == http.MethodPost {
 		e.clientError(w, r, rules, f)
+		return
+	}
+	if r.URL.Path == NoJSPath && r.Method == http.MethodGet {
+		e.noJSPass(w, r, rules, f)
 		return
 	}
 	if r.URL.Path != VerifyPath || r.Method != http.MethodPost {
@@ -224,6 +241,11 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 		return
 	}
 
+	if _, err := r.Cookie(testCookie); err != nil {
+		d.Action, d.Reasons = Fail, append(d.Reasons, "no-cookies")
+		writeJSON(http.StatusForbidden, map[string]any{"ok": false, "nc": true, "ref": e.record(r, f, d, rules)})
+		return
+	}
 	var short time.Duration
 	if res.Score > 0 {
 		short = time.Duration(rules.Settings.ClearanceBorderlineMin) * time.Minute
@@ -268,7 +290,33 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 // never sees.
 const ErrorPath = "/.bebbanburg/e"
 
-var clientStages = map[string]bool{"timeout": true, "network": true, "reply": true, "reload-loop": true, "script": true}
+var clientStages = map[string]bool{"timeout": true, "network": true, "reply": true, "reload-loop": true, "pass-loop": true, "script": true}
+
+// NoJSPath is where the challenge page's meta refresh sends a visitor
+// without JavaScript (nojs_challenge).
+const NoJSPath = "/.bebbanburg/nojs"
+
+func (e *Engine) noJSPass(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts) {
+	s := rules.Settings
+	key := clientKey(f.ip)
+	if !s.NoJS || rules.IPDeny.Contains(f.ip) || e.pen.Load().Banned(key) || !e.lim.Load().Allow(key) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	ret, why := e.Iss.CheckNoJS(r.URL.Query().Get("t"), e.bind(f), s.NoJSWait)
+	if why != "" {
+		e.record(r, f, Decision{Action: Fail, Reasons: []string{why}}, rules)
+		if ret == "" {
+			ret = "/"
+		}
+		http.Redirect(w, r, ret, http.StatusSeeOther)
+		return
+	}
+	val, ttl := e.Iss.ClearanceFor(e.Iss.FPBinding(f.ja4, f.h2, f.uaRaw), f.osClass(), f.ip, s.NoJSClearance)
+	setClearance(w, val, ttl)
+	e.record(r, f, Decision{Action: Pass, Reasons: []string{"nojs"}}, rules)
+	http.Redirect(w, r, ret, http.StatusSeeOther)
+}
 
 func (e *Engine) clientError(w http.ResponseWriter, r *http.Request, rules *store.Rules, f facts) {
 	key := clientKey(f.ip)

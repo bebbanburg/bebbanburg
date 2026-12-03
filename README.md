@@ -72,11 +72,11 @@ favour **never bothering a real visitor** over blocking everything.
 flowchart LR
     A([visitor]) --> B[TLS, HTTP/2, TCP<br/>fingerprints]
     B --> C{gate}
-    C -- "ban, trap, honeypot" --> X[deny]
+    C -- "ban, trap, honeypot, unknown host" --> X[deny]
     C -- "allowlisted IP" --> OK[admit]
     C --> D{identify}
-    D -- "verified bot" --> OK
-    D -- "denied bot" --> X
+    D -- "verified bot, admit rule" --> OK
+    D -- "denied bot, deny rule" --> X
     D --> E[score<br/>fingerprints, consistency,<br/>reputation]
     E -- "valid clearance" --> OK
     E -- "score over deny_at" --> X
@@ -110,7 +110,9 @@ flowchart LR
       <h3>🤖 Bots, good and bad</h3>
       About 7,000 catalogued bots with a policy per category. Googlebot, Bingbot and link
       previews are verified by IP range, ASN or reverse DNS, so a fake "Googlebot" gets caught.
-      AI crawlers and SEO tools are denied by default.
+      Previews that can't be verified (Slack, iMessage, Discord) get a card with only the page's
+      title and Open Graph tags. Google Translate's site proxy is let through from Google's
+      published fetcher ranges. AI crawlers and SEO tools are denied by default.
     </td>
     <td valign="top">
       <h3>🌍 IP intelligence</h3>
@@ -223,10 +225,11 @@ curl -X PUT --data enforce 127.0.0.1:9090/settings/mode  # enforce
 
 | Table | What it holds |
 |---|---|
-| `settings` | 56 settings: mode, thresholds, difficulty, clearance, rate limits, bans, alerts, robots.txt, honeypot. Each has a note. |
-| `weights` | 142 signals. `0` turns one off; `soft` means it can challenge but never deny. |
+| `settings` | 68 settings: mode, thresholds, difficulty, clearance, rate limits, bans, alerts, robots.txt, honeypot. Each has a note. |
+| `weights` | 184 signals. `0` turns one off; `soft` means it can challenge but never deny. |
 | `ip_rules` | manual allow and deny by IP or CIDR, plus bans bebbanburg saved |
-| `bot_policy`, `bot_overrides` | what to do per bot category (40 of them) or per bot |
+| `bot_policy`, `bot_overrides` | what to do per bot category (39 of them) or per bot |
+| `policy_rules` | admit, challenge, deny or score by method, path, query, User-Agent, header, ASN, country or IP feed. Presets for git over HTTPS, `go get` and container registries are there, turned off. |
 | `exempt_paths`, `trap_paths` | paths that skip the check, paths that ban |
 | `country_rules` | deny or score a country |
 | `feeds` | every data source with its URL, format, category, score and refresh interval |
@@ -234,7 +237,8 @@ curl -X PUT --data enforce 127.0.0.1:9090/settings/mode  # enforce
 
 The ones you will touch first: `mode`, `deny_at` (100), `clearance_hours` (24),
 `pow_cost` and `pow_range` (2000 and 160), `rate_rps` and `rate_burst` (10 and 60), `honeypot_path`,
-`robots_txt`, `site_name`, `deny_contact` (shown on block pages) and `alert_webhook`.
+`robots_txt`, `site_name`, `deny_contact` (shown on block pages), `imprint_url` and
+`privacy_url` (linked from the challenge and block pages) and `alert_webhook`.
 
 </details>
 
@@ -249,6 +253,7 @@ Send `Authorization: Bearer <admin_token>` when a token is set. Browsers get a l
 |---|---|
 | `GET /` | the dashboard (`?hours=168` for a week) |
 | `GET /stats` | counters and dataset sizes |
+| `GET /metrics` | the same counters for Prometheus |
 | `GET /events?limit=&action=&ip=&ref=` | recent decisions and their reasons |
 | `POST /events/{ref}/allow` | `{"what":"ip"}` or `{"what":"fingerprint"}`: let a blocked visitor in |
 | `POST /bans/clear` | lift automatic bans, all or `{"source":"behavior"}` |
@@ -274,6 +279,10 @@ Your backend receives the verdict as request headers: `X-Bebbanburg-Action`, `-S
 - Linux is the best fit: TCP fingerprinting and zero-downtime upgrades (`SO_REUSEPORT`)
   need it.
 - On a small VPS, set `GOMEMLIMIT=256MiB`.
+- Requests for a host name your certificate doesn't cover are denied, so the backend's
+  other virtual hosts stay unreachable through bebbanburg.
+- Feed readers, webhooks and API clients can't run the check: list their paths in
+  `exempt_paths` or add a `policy_rules` row.
 
 <details>
 <summary><b>systemd unit</b></summary>
@@ -304,7 +313,9 @@ WantedBy=multi-user.target
   limits, reading-pace checks and IP reputation are the backstop.
 - Exact TLS and HTTP/2 copies (curl_cffi and friends) pass the passive layers, which is
   why everyone takes the invisible check once by default.
-- Visitors with JavaScript turned off can't pass the check.
+- Visitors with JavaScript turned off can't pass the check, unless `nojs_challenge` is on.
+  Then a known browser fingerprint with a clean IP can pass by waiting a few seconds. It is
+  off by default because an exact TLS copy can pass that way too.
 
 ## 🛠️ Development
 

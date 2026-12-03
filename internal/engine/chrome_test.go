@@ -436,3 +436,20 @@ document.addEventListener("DOMContentLoaded", function () {
 		t.Fatalf("shadow codes must not change the verdict: %s %v", ev.Action, ev.Reasons)
 	}
 }
+
+// A browser that drops cookies passes, gets the check again and would solve
+// forever: the page must stop and say why.
+func TestBlockedCookiesInChrome(t *testing.T) {
+	h := chromeHarness(t, nil)
+	h.before = func(r *http.Request) {
+		if r.URL.Path == engine.VerifyPath {
+			r.Header.Del("Cookie")
+		}
+	}
+	d := startChrome(t)
+	d.call("Page.navigate", map[string]any{"url": h.url + "/portfolio?x=1"})
+	d.until("the cookie message", `document.body && document.body.innerText.indexOf("blocking cookies") >= 0`, 30*time.Second)
+	if ev := h.verifyEvents(1)[0]; ev.Action != engine.Fail || !has(ev.Reasons, "no-cookies") {
+		t.Fatalf("verify: %s %v", ev.Action, ev.Reasons)
+	}
+}

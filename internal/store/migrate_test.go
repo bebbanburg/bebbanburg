@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -70,5 +71,36 @@ func TestCleanupMigrationUpgrade(t *testing.T) {
 		if got := count(q); got != want {
 			t.Errorf("%s = %d, want %d", q, got, want)
 		}
+	}
+}
+
+// 010: an install that kept the old unverified_bot_rpm default moves to 0
+// (preview cards); one that chose a value keeps it.
+func TestPreviewCardsMigration(t *testing.T) {
+	for _, tc := range []struct{ old, want string }{{"60", "0"}, {"120", "120"}} {
+		ctx := context.Background()
+		path := filepath.Join(t.TempDir(), "t.db")
+		st, err := Open(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{
+			"DELETE FROM settings WHERE key = 'preview_cards'",
+			"UPDATE settings SET value = '" + tc.old + "' WHERE key = 'unverified_bot_rpm'",
+			"PRAGMA user_version = 9",
+		} {
+			if _, err := st.DB.Exec(q); err != nil {
+				t.Fatalf("%s: %v", q, err)
+			}
+		}
+		st.Close()
+		if st, err = Open(ctx, path); err != nil {
+			t.Fatal(err)
+		}
+		s := st.Rules().Settings
+		if got := strconv.Itoa(s.UnverifiedBotRPM); got != tc.want || !s.PreviewCards {
+			t.Errorf("from %s: unverified_bot_rpm = %s, preview_cards = %v", tc.old, got, s.PreviewCards)
+		}
+		st.Close()
 	}
 }

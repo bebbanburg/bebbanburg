@@ -85,6 +85,7 @@ type Rules struct {
 	Exempt     []string
 	Traps      []Trap
 	Countries  map[string]CountryRule
+	Policy     []PolicyRule
 
 	RenderHashes map[string]string
 	Loaded       time.Time
@@ -276,6 +277,9 @@ func (s *Store) Reload(ctx context.Context) (*Rules, error) {
 		r.Exempt = append(r.Exempt, p)
 		return nil
 	}); err != nil {
+		return nil, err
+	}
+	if r.Policy, err = s.loadPolicy(ctx); err != nil {
 		return nil, err
 	}
 

@@ -34,6 +34,8 @@ type evaluation struct {
 	d          Decision
 	soft       int
 	cleared    bool
+	claimed    bool
+	forced     bool // a policy rule asks for the challenge
 	trusted    bool
 	match      allowlist.Match
 	scoreCodes []string
@@ -112,6 +114,10 @@ func (v *evaluation) gate() bool {
 		v.add("ip-deny")
 		return v.end(Deny, "")
 	}
+	// Domain fronting, or a scanner naming another vhost of the backend.
+	if e.HostAllowed != nil && !e.HostAllowed(hostOnly(r.Host)) {
+		return v.end(Deny, "host-unknown")
+	}
 	if hp := s.HoneypotPath; hp != "" && strings.HasPrefix(r.URL.Path, hp) {
 		v.add("honeypot")
 		if mode := r.Header.Get("Sec-Fetch-Mode"); r.Header.Get("Sec-Purpose") != "" || (mode != "" && mode != "navigate") {
@@ -189,11 +195,41 @@ func (v *evaluation) identify(ctx context.Context) bool {
 			return v.end(Deny, "ua-deny:"+m.Pattern)
 		}
 	}
+	if v.policy() {
+		return true
+	}
+	if v.forced {
+		return false
+	}
 	if v.data != nil && v.bots(ctx) {
 		return true
 	}
 	if pathExempt(r.URL.Path, v.rules.Exempt) {
 		return v.end(Admit, "exempt-path")
+	}
+	return false
+}
+
+func (v *evaluation) policy() bool {
+	inFeed := func(feed string) bool { return v.data != nil && v.data.IP.InFeed(feed, v.f.ip) }
+	for i := range v.rules.Policy {
+		p := &v.rules.Policy[i]
+		if !p.Match(v.r, v.f.asn.ASN, v.f.cc, inFeed) {
+			continue
+		}
+		switch p.Action {
+		case "score":
+			v.d.Score += p.Weight
+			v.d.Reasons = append(v.d.Reasons, "rule:"+p.Name)
+		case "admit":
+			return v.end(Admit, "rule:"+p.Name)
+		case "deny":
+			return v.end(Deny, "rule:"+p.Name)
+		case "challenge":
+			v.forced = true
+			v.d.Reasons = append(v.d.Reasons, "rule:"+p.Name)
+			return false
+		}
 	}
 	return false
 }
@@ -242,6 +278,7 @@ func (v *evaluation) bots(ctx context.Context) bool {
 		}
 	}
 	safe := r.Method == http.MethodGet || r.Method == http.MethodHead
+	v.claimed = allowBot != nil || failedAllow
 	switch {
 	case failedVerified:
 		v.add("fake-goodbot")
@@ -577,10 +614,19 @@ func (v *evaluation) conclude() Decision {
 		v.end(Admit, "clearance")
 	case v.d.Score >= s.DenyAt && v.d.Score-v.soft >= s.DenyAt:
 		v.end(Deny, "")
-	case s.AdmitOnFingerprint && v.trusted && v.d.Score < s.AdmitBelow:
+	case s.AdmitOnFingerprint && v.trusted && !v.forced && v.d.Score < s.AdmitBelow:
 		v.end(Admit, "fingerprint")
 	default:
 		v.end(Challenge, "")
+	}
+	if v.d.Action == Challenge && s.NoJS && v.trusted && v.d.Score == 0 && v.r.Method == http.MethodGet && !badIP(v.data, v.f) {
+		v.d.nojs = true
+	}
+	// Slack and iMessage previews can't be verified, so whoever claims one
+	// gets the page's title and Open Graph tags and nothing more.
+	if v.claimed && v.s.PreviewCards && v.d.Action != Admit && (v.r.Method == http.MethodGet || v.r.Method == http.MethodHead) {
+		v.d.card = true
+		v.d.Reasons = append(v.d.Reasons, "preview-card")
 	}
 	return v.d
 }

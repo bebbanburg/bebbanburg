@@ -3,11 +3,13 @@ package engine
 import (
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bebbanburg/bebbanburg/internal/challenge"
+	"github.com/bebbanburg/bebbanburg/internal/preview"
 	"github.com/bebbanburg/bebbanburg/internal/store"
 )
 
@@ -31,10 +33,24 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := e.decide(r.Context(), r, rules, &f)
+	var card preview.Card
+	if d.card && !rules.Settings.Observe {
+		res := e.cards.Get(e.Next, r)
+		if res.Image {
+			d.Action, d.card = Admit, false
+			d.Reasons = append(d.Reasons, "preview-image")
+		}
+		card = res.Card
+	}
 	ref := e.record(r, f, d, rules)
 
 	if rules.Settings.Observe {
 		e.forward(w, r, rules, f, d)
+		return
+	}
+	if d.card {
+		e.probed(r, f, rules.Settings)
+		e.serveCard(w, r, card, rules.Settings.SiteName)
 		return
 	}
 	switch d.Action {
@@ -42,7 +58,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.forward(w, r, rules, f, d)
 	case Challenge:
 		e.probed(r, f, rules.Settings)
-		e.serveChallenge(w, r, rules, f, d.Score, ref)
+		e.serveChallenge(w, r, rules, f, d, ref)
 	case RateLimit:
 		e.probed(r, f, rules.Settings)
 		w.Header().Set("Retry-After", "10")
@@ -50,6 +66,25 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		e.probed(r, f, rules.Settings)
 		e.blocked(w, r, rules, http.StatusForbidden, ref)
+	}
+}
+
+func (e *Engine) serveCard(w http.ResponseWriter, r *http.Request, c preview.Card, site string) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Robots-Tag", "noindex")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	if c.Title == "" {
+		c.Title = site
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	if err := preview.Render(w, c); err != nil {
+		e.Log.Error("render preview card", "err", err)
 	}
 }
 
@@ -66,6 +101,8 @@ func (e *Engine) blocked(w http.ResponseWriter, r *http.Request, rules *store.Ru
 	}
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+	out, done := compressed(w, r)
+	defer done()
 	w.WriteHeader(code)
 	if r.Method == http.MethodHead {
 		return
@@ -75,13 +112,23 @@ func (e *Engine) blocked(w http.ResponseWriter, r *http.Request, rules *store.Ru
 		title = "Slow down"
 	}
 	s := rules.Settings
-	if err := challenge.RenderBlocked(w, challenge.BlockedData{Title: title, SiteName: s.SiteName, Ref: ref,
-		RateLimited: code == http.StatusTooManyRequests, Contact: s.DenyContact}); err != nil {
+	if err := challenge.RenderBlocked(out, challenge.BlockedData{Title: title, SiteName: s.SiteName, Ref: ref,
+		RateLimited: code == http.StatusTooManyRequests, Contact: s.DenyContact,
+		Legal: challenge.Legal{Imprint: s.ImprintURL, Privacy: s.PrivacyURL}, T: challenge.TextFor(r.Header.Get("Accept-Language"))}); err != nil {
 		e.Log.Error("render block page", "err", err)
 	}
 }
 
 var internalHeaderPrefixes = []string{"x-bebbanburg-", "x-ja4", "x-ja3", "x-http2", "x-h2-"}
+
+// Headers that frameworks read as the client address (chi's RealIP reads
+// True-Client-IP first, nginx's real_ip_header any of them). httputil's
+// Rewrite already drops X-Forwarded-* and Forwarded.
+var clientIPHeaders = []string{"x-real-ip", "true-client-ip", "cf-connecting-ip", "x-client-ip", "fastly-client-ip", "x-cluster-client-ip", "client-ip"}
+
+func isClientIPHeader(k string) bool {
+	return slices.Contains(clientIPHeaders, strings.ToLower(strings.ReplaceAll(k, "_", "-")))
+}
 
 // CGI-style backends map "_" and "-" to the same variable.
 func isInternalHeader(k string) bool {
@@ -147,17 +194,18 @@ func (e *Engine) forward(w http.ResponseWriter, r *http.Request, rules *store.Ru
 	}()
 	w = sw
 	for k := range r.Header {
-		if isInternalHeader(k) {
+		if isInternalHeader(k) || isClientIPHeader(k) {
 			delete(r.Header, k)
 		}
 	}
-	// "Connection: X-Bebbanburg-Action" would make the proxy drop our verdict as
-	// a hop-by-hop header.
+	r.Header.Set("X-Real-IP", f.ip.String())
+	// "Connection: X-Bebbanburg-Action" would make the proxy drop our verdict
+	// (or X-Real-IP) as a hop-by-hop header.
 	if conn := r.Header.Values("Connection"); len(conn) > 0 {
 		var keep []string
 		for _, v := range conn {
 			for _, tok := range strings.Split(v, ",") {
-				if tok = strings.TrimSpace(tok); tok != "" && !isInternalHeader(tok) {
+				if tok = strings.TrimSpace(tok); tok != "" && !isInternalHeader(tok) && !isClientIPHeader(tok) {
 					keep = append(keep, tok)
 				}
 			}
@@ -168,6 +216,8 @@ func (e *Engine) forward(w http.ResponseWriter, r *http.Request, rules *store.Ru
 		}
 	}
 	stripCookie(r, challenge.CookieName) // the origin never needs it, and it would defeat caching
+	stripCookie(r, testCookie)
+	restoreReferer(w, r)
 	r.Header.Set("X-Bebbanburg-Action", d.Action)
 	r.Header.Set("X-Bebbanburg-Score", strconv.Itoa(d.Score))
 	if len(d.Reasons) > 0 {
