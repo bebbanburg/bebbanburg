@@ -244,3 +244,54 @@ func TestKeyboardPressPasses(t *testing.T) {
 		}
 	}
 }
+
+// A generated approach steps one fixed interval (native-payload's step_ms).
+// The flag is logged and weighs nothing until real traces are measured.
+func TestUniformCadence(t *testing.T) {
+	for seed := range uint64(20) {
+		if v := HumanTrace(seed).Judge(false); slices.Contains(v.Flags, "uniform_cadence") {
+			t.Fatalf("seed %d: %v", seed, v.Flags)
+		}
+	}
+	steady := func(edit func(b *Behavior)) []string {
+		b := HumanTrace(1)
+		last := b.M[len(b.M)-1][0]
+		for i := range b.M {
+			b.M[i][0] = last - float64(len(b.M)-1-i)*16
+		}
+		edit(b)
+		v := b.Judge(false)
+		if v.Score >= behaviorSuspicious {
+			t.Errorf("weighed: %.3f %v", v.Score, v.Flags)
+		}
+		return v.Flags
+	}
+	if f := steady(func(*Behavior) {}); !slices.Contains(f, "uniform_cadence") {
+		t.Errorf("16 ms steps not flagged: %v", f)
+	}
+	for name, edit := range map[string]func(b *Behavior){
+		"coarse clock": func(b *Behavior) { b.Res = 1 },
+		"a step every tenth differs": func(b *Behavior) {
+			for i := 10; i < len(b.M); i += 10 {
+				for j := i; j < len(b.M); j++ {
+					b.M[j][0] += .3
+				}
+			}
+		},
+		"touch":       func(b *Behavior) { setType(b, ptTouch) },
+		"short trace": func(b *Behavior) { b.M = b.M[len(b.M)-15:] },
+	} {
+		if f := steady(edit); slices.Contains(f, "uniform_cadence") {
+			t.Errorf("%s: flagged", name)
+		}
+	}
+	if behaviorWeights["uniform_cadence"] != 0 {
+		t.Error("uniform_cadence weighs before a soak")
+	}
+}
+
+func setType(b *Behavior, pt float64) {
+	for _, p := range b.M {
+		p[4] = pt
+	}
+}

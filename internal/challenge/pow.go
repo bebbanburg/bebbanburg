@@ -136,6 +136,38 @@ func (is *Issuer) powCheck(t token, sub Submission) (ok, fallback bool) {
 		hmac.Equal([]byte(is.mac("pow", string(k))), []byte(t.Check)), false
 }
 
+// A browser derives at most eight PBKDF2 keys at once at ~20M iterations/s a
+// core, and its JavaScript SHA-256 runs well under 50M hashes/s. The bounds
+// are about three times that: faster means the work ran elsewhere (a GPU, a
+// native solver's cores) or the reported solve time was made up.
+const (
+	maxPBKDF2Rate   = 5e8 // iterations per second
+	maxHashcashRate = 5e7 // hashes per second
+)
+
+// powTooFast checks the work the counter proves against the time it had: the
+// server's clock since issue, and the page's own solve time where its clock
+// is fine enough to trust.
+func powTooFast(t token, sub Submission, fallback bool, elapsedMs int64) bool {
+	c, err := strconv.ParseUint(sub.Counter, 10, 32)
+	if err != nil {
+		return false
+	}
+	work, rate := float64(c), maxHashcashRate
+	if t.Pfx != "" && !fallback {
+		// The batch of eight that found the key ran at once.
+		work, rate = float64(max(c, 8)-8)*float64(t.Cost), maxPBKDF2Rate
+	}
+	if work <= 0 {
+		return false
+	}
+	ms := float64(elapsedMs)
+	if s := sub.Signals; len(s.Timing) == 4 && s.TimerStep > 0 && s.TimerStep < .5 {
+		ms = min(ms, s.Timing[1])
+	}
+	return ms <= 0 || work/ms*1000 > rate
+}
+
 func powOK(nonce, counter string, diff int) bool {
 	if counter == "" || len(counter) > 20 {
 		return false

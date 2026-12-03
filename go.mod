@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/andybalholm/brotli v1.1.1
 	github.com/bebbanburg/challenge v0.2.1
-	github.com/bebbanburg/fingerprint v0.1.0
+	github.com/bebbanburg/fingerprint v0.2.0
 	github.com/bebbanburg/ua v0.1.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	golang.org/x/crypto v0.59.0

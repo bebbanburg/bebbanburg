@@ -280,6 +280,9 @@ func (is *Issuer) Verify(sub Submission, bind, headerUA string, info UAView, w W
 	for _, code := range timingCodes(sub.Signals, el, t.Button) {
 		res.Add(code, w, cfg.SignalFailAt)
 	}
+	if powTooFast(t, sub, fallback, el) {
+		res.Add("js-pow-rate", w, cfg.SignalFailAt)
+	}
 	is.judgeBehavior(&res, sub.Signals.Behavior, t, w, cfg.SignalFailAt)
 	res.OK = res.Score < cfg.SignalFailAt
 	return res

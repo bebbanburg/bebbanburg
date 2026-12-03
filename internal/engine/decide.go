@@ -516,6 +516,10 @@ func (v *evaluation) fingerprints() {
 			}
 		}
 	}
+	if f.tls != nil && pqEraWrong(f.ua, f.tls.Keys.Hybrid) {
+		v.add("tls-pq-era")
+		v.trusted = false
+	}
 	if match == allowlist.None && !v.trusted && f.ja4 != "" {
 		v.add("ja4-unknown")
 		e.Allow.RecordUnknown(f.ja4, f.h2, f.ua.Family, f.ua.Label())
@@ -549,6 +553,23 @@ func (v *evaluation) fingerprints() {
 	if f.ua.Family != ua.Unknown && rawTarget(r.RequestURI) {
 		v.add("raw-target")
 	}
+}
+
+// The hybrid key share dates a TLS stack, and JA4 hides it: Chrome 127 to 140
+// share one JA4 though 131 swapped Kyber (0x6399) for ML-KEM (0x11ec). An
+// impersonation profile kept under a newer UA, or a newer browser under an old
+// UA, shows. The bounds leave a few releases for staged rollouts.
+func pqEraWrong(u ua.Info, hybrid uint16) bool {
+	const kyber, mlkem = 0x6399, 0x11ec
+	switch major := engineMajor(u); {
+	case major <= 0:
+		return false
+	case u.Family == ua.Chromium:
+		return hybrid == kyber && major >= 133 || hybrid == mlkem && major <= 127
+	case u.Family == ua.Gecko:
+		return hybrid == kyber && major >= 135 || hybrid == mlkem && major <= 127
+	}
+	return false
 }
 
 // Browsers percent-encode these bytes in every path and query (the WHATWG

@@ -248,3 +248,71 @@ func TestHashcashBits(t *testing.T) {
 		}
 	}
 }
+
+func TestPowTooFast(t *testing.T) {
+	pb := token{Pfx: "p", Cost: 2000}
+	sub := func(c string, tick float64, solve float64) Submission {
+		s := Submission{Counter: c, Signals: Signals{TimerStep: tick}}
+		if solve >= 0 {
+			s.Signals.Timing = []float64{3, solve, 2, 900}
+		}
+		return s
+	}
+	for _, c := range []struct {
+		name     string
+		t        token
+		s        Submission
+		fallback bool
+		el       int64
+		want     bool
+	}{
+		{"browser pace", pb, sub("200", .1, 40), false, 3000, false},
+		{"within the first batch", pb, sub("5", .1, 0), false, 0, false},
+		{"whole flow under a millisecond", pb, sub("200", .1, -1), false, 0, true},
+		{"escalated puzzle solved off the page", pb, sub("20000", .1, -1), false, 50, true},
+		{"escalated puzzle at browser pace", pb, sub("20000", .1, -1), false, 2000, false},
+		{"made-up solve time", pb, sub("200", .1, .5), false, 3000, true},
+		{"coarse clock's solve time is not trusted", pb, sub("200", 1, .5), false, 3000, false},
+		{"hashcash fallback at page pace", pb, sub("1000000", .1, 900), true, 3000, false},
+		{"hashcash fallback on cores", pb, sub("1000000", .1, -1), true, 10, true},
+		{"hashcash-only token", token{}, sub("1000000", .1, -1), false, 10, true},
+		{"not a counter", pb, sub("x", .1, -1), false, 0, false},
+	} {
+		if got := powTooFast(c.t, c.s, c.fallback, c.el); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// The check runs inside Verify, in shadow until promoted.
+func TestPowRateLogged(t *testing.T) {
+	is := powIssuer(t, 1000, 400)
+	shadow := func(code string) int {
+		if code == "js-pow-rate" {
+			return -1
+		}
+		return 0
+	}
+	for _, c := range []struct {
+		solve float64
+		want  bool
+	}{{.01, true}, {80.3, false}} {
+		var s Submission
+		for range 10 {
+			tok, _ := is.Issue("b", "/")
+			cnt, k, _ := Solve(tok)
+			if n, _ := strconv.Atoi(cnt); n >= 20 {
+				s = Submission{Token: tok, Counter: cnt, Key: k}
+				break
+			}
+		}
+		if s.Token == "" {
+			t.Fatal("no token with a counter past 20")
+		}
+		s.Signals = Signals{TimerStep: .1, Timing: []float64{3.2, c.solve, 1.4, 120.7}}
+		r := is.Verify(s, "b", "", UAView{}, shadow)
+		if r.Fatal != "" || slices.Contains(r.Reasons, "shadow:js-pow-rate") != c.want {
+			t.Errorf("solve %.2f ms: %+v", c.solve, r)
+		}
+	}
+}

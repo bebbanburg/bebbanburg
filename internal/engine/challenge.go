@@ -178,9 +178,12 @@ func (e *Engine) serveInternal(w http.ResponseWriter, r *http.Request, rules *st
 	}
 
 	if res.Fatal == "" && e.GPU != nil && sub.Signals.GLX && !challenge.PrivacyMode(sub.Signals, view) {
-		vm, om := e.GPU.Index().Verdict(sub.Signals.GLHash, gpu.Vendor(sub.Signals.GLRenderer), f.ua.OS)
+		ix, vendor := e.GPU.Index(), gpu.Vendor(sub.Signals.GLRenderer)
+		vm, om := ix.Verdict(sub.Signals.GLHash, vendor, f.ua.OS)
 		if vm {
 			res.Add("js-gl-hash-vendor-mismatch", rules.Judge, failAt)
+		} else if ix.Contested(sub.Signals.GLHash, vendor) {
+			res.Add("js-gl-hash-contested", rules.Judge, failAt)
 		}
 		if om {
 			res.Add("js-gl-hash-os-mismatch", rules.Judge, failAt)

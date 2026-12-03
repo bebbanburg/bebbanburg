@@ -71,3 +71,36 @@ func TestLearning(t *testing.T) {
 		t.Fatalf("top: %+v %v", top, err)
 	}
 }
+
+// One drawing under a GPU string picked per session: no vendor reaches the
+// majority Verdict needs, and every claim but the top one is contested.
+func TestContested(t *testing.T) {
+	x := &Index{minSources: 3, hashes: map[string]*stat{
+		"tmpl":   {vendors: map[string]int{"intel": 9, "nvidia": 5, "amd": 4}, oses: map[string]int{"Windows": 18}},
+		"two":    {vendors: map[string]int{"intel": 9, "nvidia": 5}, oses: map[string]int{"Windows": 14}},
+		"common": {vendors: map[string]int{"intel": 900, "nvidia": 3, "amd": 3}, oses: map[string]int{"Windows": 906}},
+	}}
+	for _, c := range []struct {
+		hash, vendor string
+		want         bool
+	}{
+		{"tmpl", "nvidia", true},
+		{"tmpl", "apple", true},
+		{"tmpl", "intel", false},
+		{"two", "nvidia", false},
+		{"common", "intel", false},
+		{"common", "amd", true},
+		{"unknown", "amd", false},
+		{"tmpl", "", false},
+	} {
+		if got := x.Contested(c.hash, c.vendor); got != c.want {
+			t.Errorf("%s/%s: %v", c.hash, c.vendor, got)
+		}
+	}
+	if vm, _ := x.Verdict("tmpl", "nvidia", "Windows"); vm {
+		t.Error("spread hash has a majority")
+	}
+	if (*Index)(nil).Contested("tmpl", "amd") {
+		t.Error("nil index")
+	}
+}

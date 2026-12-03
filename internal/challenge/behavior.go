@@ -78,6 +78,7 @@ var behaviorWeights = map[string]float64{
 	"hidden_activation": .85, "uniform_typing": .75, "activation_unseen": .7, "too_fast": .6, "superhuman_typing": .5,
 	"screen_coords_leak": .5, "warp_click": .35, "instant_press": .3, "center_hit": .3, "unexplained_scroll": .3,
 	"instant_key": .2, "idle_then_act": .15, "touch_geometry": .15, "cold_key": .3,
+	"uniform_cadence": 0, // logged only, see cadence
 }
 
 const (
@@ -233,6 +234,10 @@ func (t *Behavior) flags() []string {
 		}
 	}
 
+	if t.Res <= .2 && t.cadence() >= 15 {
+		out = append(out, "uniform_cadence")
+	}
+
 	a := t.A
 	if a == nil {
 		return out
@@ -373,6 +378,33 @@ func (t *Behavior) approach(a *Activation) (linear, poly bool) {
 		}
 	}
 	return linear, poly
+}
+
+// cadence is the longest run of mouse moves one interval apart (within
+// 0.05 ms). Generated traces step a fixed interval: native-payload's
+// minimum-jerk paths (github.com/9xz/native-payload, biometrics.rs) and
+// drivers moving in steps. A 125 Hz mouse on a 120 Hz screen with hardware
+// timestamps can hold one interval too, so the flag carries no weight until
+// real traces show how often that happens.
+func (t *Behavior) cadence() int {
+	best, run, gap, last := 0, 0, -1.0, math.NaN()
+	for _, p := range t.M {
+		if p[4] != ptMouse {
+			continue
+		}
+		d := p[0] - last
+		last = p[0]
+		switch {
+		case !(d > 0 && d < 100):
+			run, gap = 0, -1
+		case gap >= 0 && math.Abs(d-gap) <= .05:
+			run++
+		default:
+			run, gap = 1, d
+		}
+		best = max(best, run)
+	}
+	return best
 }
 
 // agents matches the press against the click timings of known browser agents.

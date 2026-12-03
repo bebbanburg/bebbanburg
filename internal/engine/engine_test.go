@@ -20,6 +20,7 @@ import (
 	"net/http/cookiejar"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -906,6 +907,39 @@ func TestGPULearning(t *testing.T) {
 	}
 }
 
+// One drawing learned under three vendors, as a template with a GPU string
+// picked per session leaves it: no majority, so Verdict is silent. The top
+// vendor's users pass unlogged; the other claims are logged in shadow.
+func TestGPUHashContested(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		renderer string
+		want     bool
+	}{
+		{"ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)", false},
+		{"ANGLE (AMD, AMD Radeon RX 6800 XT Direct3D11 vs_5_0 ps_5_0, D3D11)", true},
+	} {
+		h := newHarness(t)
+		for v, n := range map[string]int{"intel": 5, "nvidia": 3, "amd": 2} {
+			for i := range n {
+				if err := h.eng.GPU.Record(ctx, "5eed0001", v, "Windows", fmt.Sprintf("198.51.%d.0/24", i)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		h.eng.GPU.Reload(ctx, 1)
+		sig := cleanSignals()
+		sig.GLHash, sig.GLRenderer, sig.GLX = "5eed0001", c.renderer, true
+		cl := h.client(true)
+		h.verify(cl, h.getChallenge(cl), sig)
+		rs := h.lastReasons(2) // the challenge, then the verify
+		got := slices.ContainsFunc(rs, func(r []string) bool { return has(r, "shadow:js-gl-hash-contested") })
+		if len(rs) < 2 || got != c.want || slices.ContainsFunc(rs, func(r []string) bool { return has(r, "js-gl-hash-vendor-mismatch") }) {
+			t.Errorf("%s: %v", c.renderer, rs)
+		}
+	}
+}
+
 // One capture of real signals sent through a proxy pool: every network gets a
 // fresh token, but the signals are byte-identical.
 func TestReplayedSignalsFlagged(t *testing.T) {
@@ -1068,6 +1102,29 @@ func TestKeyShareChecks(t *testing.T) {
 		do(t, cl, r)
 		if rs := h.lastReasons(1); len(rs) < 1 || has(rs[0], "tls-shared-x25519") != c.want {
 			t.Errorf("%s: %v", c.name, rs)
+		}
+	}
+}
+
+// Go's client offers X25519MLKEM768, which no Chrome before 131 sent: an
+// impersonation stack kept under an old UA. Shadow until promoted.
+func TestPQEraChecked(t *testing.T) {
+	const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/%d.0.0.0 Safari/537.36"
+	for _, c := range []struct {
+		major  int
+		hybrid bool
+		want   bool
+	}{{120, true, true}, {150, true, false}, {120, false, false}} {
+		h := newHarness(t)
+		cl := h.client(true)
+		if c.hybrid {
+			cl.Transport.(*http.Transport).TLSClientConfig.CurvePreferences = nil
+		}
+		r := browserReq("GET", h.url+"/", "")
+		r.Header.Set("User-Agent", fmt.Sprintf(chrome, c.major))
+		do(t, cl, r)
+		if rs := h.lastReasons(1); len(rs) < 1 || has(rs[0], "shadow:tls-pq-era") != c.want || has(rs[0], "tls-pq-era") {
+			t.Errorf("Chrome %d, hybrid %v: %v", c.major, c.hybrid, rs)
 		}
 	}
 }

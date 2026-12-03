@@ -54,6 +54,30 @@ func (x *Index) Verdict(hash, vendor, os string) (vendorMismatch, osMismatch boo
 	return contradicts(st.vendors, vendor, x.minSources), contradicts(st.oses, os, x.minSources)
 }
 
+// Contested says the hash was learned under three or more GPU vendors and the
+// claim is not the one most sources gave. No drawing comes from three
+// vendors' GPUs: it is one capture replayed with a GPU string picked per
+// session (github.com/9xz/native-payload, profile.rs), which spreads the
+// sources so Verdict never sees a majority. Honest users of the hash give
+// its top vendor. OS claims are left out: UA switchers change the OS and
+// keep the drawing.
+func (x *Index) Contested(hash, vendor string) bool {
+	if x == nil || hash == "" || vendor == "" {
+		return false
+	}
+	st := x.hashes[hash]
+	if st == nil || len(st.vendors) < 3 {
+		return false
+	}
+	top, topName := 0, ""
+	for k, n := range st.vendors {
+		if n > top || n == top && k < topName {
+			top, topName = n, k
+		}
+	}
+	return vendor != topName
+}
+
 func contradicts(seen map[string]int, claim string, min int) bool {
 	if claim == "" {
 		return false
